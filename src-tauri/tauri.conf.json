@@ -12,9 +12,11 @@
   "app": {
     "windows": [
       {
-        "title": "agent-group",
-        "width": 800,
-        "height": 600
+        "title": "Agent 群聊",
+        "width": 1180,
+        "height": 760,
+        "minWidth": 940,
+        "minHeight": 620
       }
     ],
     "security": {
