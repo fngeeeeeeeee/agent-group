@@ -1,0 +1,184 @@
+//! 工作区 `.group` 目录的读写。应用是 `chat.md` 的唯一写入者。
+
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+pub const GROUP_DIR: &str = ".group";
+pub const CHAT_MD: &str = "chat.md";
+pub const TASKBOARD_MD: &str = "任务板.md";
+pub const SESSION_JSON: &str = "session.json";
+pub const RUNS_DIR: &str = "runs";
+
+pub struct Workspace {
+    root: PathBuf,
+}
+
+impl Workspace {
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        Self { root: root.into() }
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn group_dir(&self) -> PathBuf {
+        self.root.join(GROUP_DIR)
+    }
+
+    pub fn chat_path(&self) -> PathBuf {
+        self.group_dir().join(CHAT_MD)
+    }
+
+    pub fn taskboard_path(&self) -> PathBuf {
+        self.group_dir().join(TASKBOARD_MD)
+    }
+
+    pub fn session_path(&self) -> PathBuf {
+        self.group_dir().join(SESSION_JSON)
+    }
+
+    pub fn runs_dir(&self) -> PathBuf {
+        self.group_dir().join(RUNS_DIR)
+    }
+
+    /// prompt 里引用的相对路径，统一用正斜杠，四个 CLI 都能识别。
+    pub fn rel_chat(&self) -> String {
+        format!("{GROUP_DIR}/{CHAT_MD}")
+    }
+
+    pub fn rel_taskboard(&self) -> String {
+        format!("{GROUP_DIR}/{TASKBOARD_MD}")
+    }
+
+    /// 建目录并补上缺失的模板文件；已存在的不覆盖。
+    pub fn ensure_layout(&self, task: &str) -> io::Result<()> {
+        fs::create_dir_all(self.runs_dir())?;
+        if !self.chat_path().exists() {
+            self.write_chat_header(task)?;
+        }
+        if !self.taskboard_path().exists() {
+            self.write_taskboard_template(task)?;
+        }
+        Ok(())
+    }
+
+    fn write_chat_header(&self, task: &str) -> io::Result<()> {
+        let stamp = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S");
+        let body = format!("# 群聊记录\n- session: {stamp} | task: {task}\n");
+        fs::write(self.chat_path(), body)
+    }
+
+    fn write_taskboard_template(&self, task: &str) -> io::Result<()> {
+        let body = format!(
+            "# 任务板\n\n## 目标\n{task}\n\n## 状态\n进行中\n\n## 待办\n\n## 进行中\n\n## 已完成\n\n## 阻塞\n\n## 决策\n"
+        );
+        fs::write(self.taskboard_path(), body)
+    }
+
+    /// 追加一条群聊消息，返回追加后的完整文本（用于界面同步）。
+    pub fn append_message(&self, author: &str, text: &str) -> io::Result<()> {
+        let stamp = chrono::Local::now().format("%H:%M:%S");
+        let mut file = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.chat_path())?;
+        write!(file, "\n## {stamp} {author}\n\n{}\n", text.trim_end())
+    }
+
+    pub fn read_taskboard(&self) -> io::Result<Option<String>> {
+        match fs::read_to_string(self.taskboard_path()) {
+            Ok(s) => Ok(Some(s)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// 崩溃恢复用：先写临时文件再 rename，避免读到半截 JSON。
+    pub fn write_session(&self, json: &str) -> io::Result<()> {
+        let target = self.session_path();
+        let tmp = target.with_extension("json.tmp");
+        fs::write(&tmp, json)?;
+        fs::rename(&tmp, &target)
+    }
+
+    pub fn read_session(&self) -> io::Result<Option<String>> {
+        match fs::read_to_string(self.session_path()) {
+            Ok(s) => Ok(Some(s)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// 每次调用的原始日志路径：runs/<时间>-<成员>.log
+    pub fn new_run_log(&self, member: &str) -> PathBuf {
+        let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+        let safe: String = member
+            .chars()
+            .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+            .collect();
+        self.runs_dir().join(format!("{stamp}-{safe}.log"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_ws(tag: &str) -> Workspace {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("tmp-tests")
+            .join(format!("{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        Workspace::new(dir)
+    }
+
+    #[test]
+    fn creates_layout_once() {
+        let ws = temp_ws("layout");
+        ws.ensure_layout("实现 todo CLI").unwrap();
+        assert!(ws.chat_path().exists());
+        assert!(ws.taskboard_path().exists());
+        assert!(ws.runs_dir().is_dir());
+
+        let first = fs::read_to_string(ws.chat_path()).unwrap();
+        ws.ensure_layout("另一个任务").unwrap();
+        let second = fs::read_to_string(ws.chat_path()).unwrap();
+        assert_eq!(first, second, "第二次初始化不应覆盖已有 chat.md");
+    }
+
+    #[test]
+    fn appends_messages_in_order() {
+        let ws = temp_ws("append");
+        ws.ensure_layout("t").unwrap();
+        ws.append_message("用户", "目标：做 X").unwrap();
+        ws.append_message("Leader", "@成员A 做 X").unwrap();
+        let chat = fs::read_to_string(ws.chat_path()).unwrap();
+        let user_at = chat.find("用户").unwrap();
+        let leader_at = chat.find("Leader").unwrap();
+        assert!(user_at < leader_at);
+        assert!(chat.contains("@成员A 做 X"));
+    }
+
+    #[test]
+    fn session_write_is_visible_after_roundtrip() {
+        let ws = temp_ws("session");
+        ws.ensure_layout("t").unwrap();
+        ws.write_session(r#"{"state":"RunningAgent"}"#).unwrap();
+        assert_eq!(ws.read_session().unwrap().unwrap(), r#"{"state":"RunningAgent"}"#);
+        assert!(!ws.session_path().with_extension("json.tmp").exists());
+    }
+
+    #[test]
+    fn run_log_name_is_sanitized() {
+        let ws = temp_ws("log");
+        ws.ensure_layout("t").unwrap();
+        let p = ws.new_run_log("成员/领:导");
+        let name = p.file_name().unwrap().to_string_lossy().to_string();
+        assert!(!name.contains('/') && !name.contains(':'));
+        assert!(name.ends_with(".log"));
+    }
+}

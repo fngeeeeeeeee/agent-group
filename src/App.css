@@ -1,0 +1,104 @@
+/* Phase 1 调试台：只求看得清，正式视觉后面单独定 */
+:root {
+  font-family: system-ui, "Segoe UI", "Microsoft YaHei", sans-serif;
+  color-scheme: light dark;
+}
+
+body {
+  margin: 0;
+}
+
+.page {
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.clis {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.clis li {
+  display: grid;
+  grid-template-columns: 160px 60px 1fr 1fr;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: rgba(127, 127, 127, 0.1);
+  font-size: 13px;
+}
+
+.clis .ok b {
+  color: #1a7f37;
+}
+
+.clis .bad b {
+  color: #b42318;
+}
+
+code {
+  font-size: 12px;
+  opacity: 0.8;
+  word-break: break-all;
+}
+
+textarea {
+  width: 100%;
+  font: inherit;
+  padding: 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(127, 127, 127, 0.4);
+  resize: vertical;
+}
+
+button {
+  font: inherit;
+  padding: 6px 14px;
+  border-radius: 6px;
+  border: 1px solid rgba(127, 127, 127, 0.4);
+  cursor: pointer;
+}
+
+pre {
+  white-space: pre-wrap;
+  word-break: break-word;
+  padding: 12px;
+  border-radius: 6px;
+  background: rgba(127, 127, 127, 0.1);
+  margin: 0;
+}
+
+.error {
+  color: #b42318;
+  border: 1px solid currentColor;
+}
+
+.reply {
+  font-size: 14px;
+}
+
+.log {
+  opacity: 0.7;
+  word-break: break-all;
+}

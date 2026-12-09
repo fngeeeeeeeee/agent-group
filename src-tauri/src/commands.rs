@@ -1,0 +1,145 @@
+//! 前端能调用的命令。Phase 1 只有配置读写、CLI 自检和单次试跑。
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use serde::Serialize;
+
+use crate::agent::{self, dsh, AgentRequest};
+use crate::config::{self, AgentKind, Config};
+use crate::process;
+use crate::workspace::Workspace;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CliStatus {
+    pub kind: AgentKind,
+    pub label: String,
+    /// 探测到的可执行文件；未找到时为空
+    pub program: Option<String>,
+    pub version: Option<String>,
+    pub ok: bool,
+    pub detail: String,
+}
+
+const ALL_KINDS: [AgentKind; 4] = [AgentKind::Claude, AgentKind::Codex, AgentKind::Agy, AgentKind::Dsh];
+
+/// 探测本机四个 CLI；版本号跑一次 `--version`，失败不影响返回结构。
+#[tauri::command]
+pub async fn detect_clis() -> Vec<CliStatus> {
+    let mut out = Vec::with_capacity(ALL_KINDS.len());
+
+    for kind in ALL_KINDS {
+        let mut prefix = Vec::new();
+        let program = match kind {
+            AgentKind::Dsh => match dsh::Dsh::resolve() {
+                Some(d) => {
+                    prefix = d.prefix;
+                    Some(d.program)
+                }
+                None => None,
+            },
+            _ => process::which(kind.exe_name()),
+        };
+
+        let (version, detail, ok) = match &program {
+            None => (
+                None,
+                if kind == AgentKind::Dsh {
+                    "未找到 dsh，也没找到 node/npx".to_string()
+                } else {
+                    format!("PATH 里没有 {}", kind.exe_name())
+                },
+                false,
+            ),
+            Some(path) => match process::version_of(path, &prefix).await {
+                Some(v) => (Some(v.clone()), v, true),
+                None => (
+                    None,
+                    format!("{} 能启动但没输出 --version", path.display()),
+                    true,
+                ),
+            },
+        };
+
+        out.push(CliStatus {
+            kind,
+            label: kind.label().to_string(),
+            program: program.map(|p| p.display().to_string()),
+            version,
+            ok,
+            detail,
+        });
+    }
+
+    out
+}
+
+#[tauri::command]
+pub fn load_config() -> Result<Config, String> {
+    config::load().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn save_config(cfg: Config) -> Result<(), String> {
+    cfg.validate().map_err(|e| e.to_string())?;
+    config::save(&cfg).map_err(|e| e.to_string())
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RunOnceResult {
+    pub text: String,
+    pub log: String,
+    pub exit: Option<i32>,
+    pub timed_out: bool,
+    pub secs: f64,
+}
+
+/// Phase 1 的自检入口：让单个 CLI 在工作区跑一句任务，返回它的最终答复。
+#[tauri::command]
+pub async fn run_once(
+    kind: AgentKind,
+    prompt: String,
+    cwd: String,
+    bypass: bool,
+    model: Option<String>,
+    timeout_secs: Option<u64>,
+) -> Result<RunOnceResult, String> {
+    let root = PathBuf::from(&cwd);
+    if !root.is_dir() {
+        return Err(format!("工作文件夹不存在：{cwd}"));
+    }
+
+    let adapter = agent::resolve_adapter(kind, None).map_err(|e| e.to_string())?;
+
+    let ws = Workspace::new(root.clone());
+    std::fs::create_dir_all(ws.runs_dir())
+        .map_err(|e| format!("无法创建 {}：{e}", ws.runs_dir().display()))?;
+    let log = ws.new_run_log(&format!("try-{}", kind.exe_name()));
+
+    let timeout = Duration::from_secs(timeout_secs.unwrap_or(300));
+    let req = AgentRequest {
+        prompt,
+        system: None,
+        cwd: root,
+        model,
+        timeout,
+        bypass,
+    };
+
+    let spec = adapter.build(&req).map_err(|e| e.to_string())?;
+    let out = process::run(&spec, timeout, &log)
+        .await
+        .map_err(|e| format!("{e}\n\n日志：{}", log.display()))?;
+
+    let text = adapter
+        .extract_final(&out)
+        .map_err(|e| format!("{e}\n\n日志：{}", log.display()))?;
+
+    Ok(RunOnceResult {
+        text,
+        log: log.display().to_string(),
+        exit: out.exit,
+        timed_out: out.timed_out,
+        secs: out.duration.as_secs_f64(),
+    })
+}
