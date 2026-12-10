@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use tauri::Manager;
 
 pub mod agent;
+pub mod board;
 pub mod commands;
 pub mod config;
 pub mod mention;
@@ -76,6 +77,7 @@ pub fn run() {
             commands::load_config,
             commands::save_config,
             commands::open_workspace,
+            commands::read_board,
             commands::start_chat,
             commands::pause_chat,
             commands::resume_chat,

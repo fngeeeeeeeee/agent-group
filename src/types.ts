@@ -177,6 +177,11 @@ export type GroupEvent =
       group_id: string;
       agent: AgentKind;
       state: AgentRuntime;
+    }
+  | {
+      kind: "board";
+      group_id: string;
+      board: TaskBoard;
     };
 
 export function initialMembers(): Record<AgentKind, MemberState> {

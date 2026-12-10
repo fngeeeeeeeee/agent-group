@@ -7,6 +7,7 @@ use serde::Serialize;
 use tauri::{AppHandle, State};
 
 use crate::agent::{self, dsh, AgentRequest};
+use crate::board::{self, TaskBoard};
 use crate::config::{self, AgentKind, Config};
 use crate::orchestrator::{self, ChatStart, Sessions};
 use crate::process;
@@ -109,6 +110,16 @@ pub fn open_workspace(path: String) -> Result<(), String> {
         .map_err(|e| format!("打不开文件夹：{e}"))
 }
 
+/// 切群或启动时把磁盘上的任务板读回来；没有文件就给空板。
+#[tauri::command]
+pub fn read_board(workspace: String) -> TaskBoard {
+    let ws = Workspace::new(PathBuf::from(&workspace));
+    match ws.read_taskboard() {
+        Ok(Some(md)) => board::parse(&md),
+        _ => TaskBoard::default(),
+    }
+}
+
 /// 启动一次群聊会话：立刻返回，进度通过 `agent-group:event` 事件推给前端。
 #[tauri::command]
 pub fn start_chat(
@@ -191,4 +202,28 @@ pub async fn run_once(
         timed_out: out.timed_out,
         secs: out.duration.as_secs_f64(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_board_parses_file_and_falls_back_to_empty() {
+        let dir = std::env::temp_dir().join(format!("ag-readboard-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".group")).unwrap();
+        std::fs::write(
+            dir.join(".group").join("任务板.md"),
+            "# 任务板\n\n## 目标\n做点事\n\n## 进行中\n- 写代码\n",
+        )
+        .unwrap();
+
+        let b = read_board(dir.display().to_string());
+        assert_eq!(b.goal, "做点事");
+        assert_eq!(b.doing, vec!["写代码"]);
+
+        let empty = read_board("Z:/definitely/not/here".into());
+        assert_eq!(empty, TaskBoard::default());
+    }
 }

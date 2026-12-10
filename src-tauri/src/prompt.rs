@@ -25,7 +25,7 @@ pub fn protocol_system(ws: &Workspace, members: &[Member], me: &str, leader: &st
          2. 目标只能是群成员之一，或 {leader}。\n\
          3. 不要 @ 自己。不要假装别的成员说过话，也不要替别人写代码。\n\
          4. 严格只做分给你的那部分，做完在回复里说明改了哪些文件、验证结果如何。\n\
-         5. 需要维护 {board} 时，把进展更新到对应小节。\n",
+         5. 需要维护 {board} 时，把进展更新到对应小节（待办 / 进行中 / 已完成 / 阻塞）。\n",
         chat = ws.rel_chat(),
         board = ws.rel_taskboard(),
     )

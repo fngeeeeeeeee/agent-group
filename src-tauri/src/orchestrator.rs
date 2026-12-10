@@ -80,6 +80,10 @@ pub enum GroupEvent {
         agent: AgentKind,
         state: &'static str,
     },
+    Board {
+        group_id: String,
+        board: crate::board::TaskBoard,
+    },
 }
 
 #[derive(Clone)]
@@ -220,6 +224,20 @@ fn set_state(sink: &Sink, gid: &str, state: &str) {
     });
 }
 
+/// 读磁盘上的任务板推给前端；内容没变就不重复发。
+fn emit_board(sink: &Sink, gid: &str, ws: &Workspace, last: &mut Option<crate::board::TaskBoard>) {
+    let Ok(Some(md)) = ws.read_taskboard() else { return };
+    let board = crate::board::parse(&md);
+    if last.as_ref() == Some(&board) {
+        return;
+    }
+    *last = Some(board.clone());
+    sink.emit(GroupEvent::Board {
+        group_id: gid.to_string(),
+        board,
+    });
+}
+
 async fn run(sink: Sink, job: ChatStart, handle: Handle) {
     let gid = job.group_id.clone();
     let ws = Workspace::new(PathBuf::from(&job.workspace));
@@ -256,7 +274,9 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle) {
     let mut message = job.task.clone();
     let mut current = leader.clone();
     let mut pause_announced = false;
+    let mut last_board: Option<crate::board::TaskBoard> = None;
 
+    emit_board(&sink, &gid, &ws, &mut last_board);
     set_state(&sink, &gid, "running");
 
     loop {
@@ -456,6 +476,7 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle) {
         if let Err(e) = ws.append_message(&current, &answer) {
             say(&sink, &gid, format!("写入群聊记录失败：{e}"), true);
         }
+        emit_board(&sink, &gid, &ws, &mut last_board);
 
         let meta = format!(
             "{:.1}s · 退出码 {}",
@@ -648,6 +669,15 @@ mod tests {
             .collect()
     }
 
+    fn boards_of(evs: &[GroupEvent]) -> Vec<crate::board::TaskBoard> {
+        evs.iter()
+            .filter_map(|e| match e {
+                GroupEvent::Board { board, .. } => Some(board.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
     fn handle(cancelled: bool, paused: bool) -> Handle {
         Handle {
             cancel: Arc::new(AtomicBool::new(cancelled)),
@@ -746,6 +776,44 @@ mod tests {
         assert_eq!(states_of(&evs).last(), Some(&"stopped"));
     }
 
+    #[test]
+    fn board_is_emitted_once_and_only_when_changed() {
+        let root = scratch("board");
+        let ws = Workspace::new(root.clone());
+        ws.ensure_layout("做点事").unwrap();
+
+        let sink = test_sink();
+        let mut last = None;
+        emit_board(&sink, "g1", &ws, &mut last);
+        emit_board(&sink, "g1", &ws, &mut last);
+        std::fs::write(
+            ws.taskboard_path(),
+            "# 任务板\n\n## 目标\n做点事\n\n## 待办\n- 先跑起来\n",
+        )
+        .unwrap();
+        emit_board(&sink, "g1", &ws, &mut last);
+
+        let boards = boards_of(&events_of(&sink));
+        assert_eq!(boards.len(), 2, "内容没变时不重复发");
+        assert_eq!(boards[0].goal, "做点事");
+        assert_eq!(boards[1].todo, vec!["先跑起来"]);
+    }
+
+    #[test]
+    fn board_event_keeps_the_frontend_contract() {
+        let ev = GroupEvent::Board {
+            group_id: "g1".into(),
+            board: crate::board::TaskBoard {
+                goal: "做点事".into(),
+                ..Default::default()
+            },
+        };
+        let json = serde_json::to_string(&ev).unwrap();
+        assert!(json.contains(r#""kind":"board""#));
+        assert!(json.contains(r#""group_id":"g1""#));
+        assert!(json.contains(r#""goal":"做点事""#));
+    }
+
     #[tokio::test]
     async fn pause_then_cancel_stops_without_calling_any_agent() {
         let root = scratch("pause");
@@ -757,6 +825,9 @@ mod tests {
 
         let evs = events_of(&sink);
         assert_eq!(states_of(&evs), vec!["running", "paused", "stopped"]);
+        let boards = boards_of(&evs);
+        assert_eq!(boards.len(), 1, "开局先推一次任务板");
+        assert_eq!(boards[0].goal, "做点事");
         assert!(answers_of(&evs).is_empty());
         assert!(evs.iter().any(|e| matches!(
             e,

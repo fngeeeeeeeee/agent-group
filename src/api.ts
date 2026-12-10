@@ -1,7 +1,15 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import type { AgentKind, ChatStart, CliStatus, Config, GroupEvent, RunOnceResult } from "./types";
+import type {
+  AgentKind,
+  ChatStart,
+  CliStatus,
+  Config,
+  GroupEvent,
+  RunOnceResult,
+  TaskBoard,
+} from "./types";
 
 // 在浏览器里预览界面时没有 Tauri 注入，用它决定是否走演示数据
 export const IS_TAURI =
@@ -26,6 +34,10 @@ export function saveConfig(config: Config): Promise<void> {
 
 export function openWorkspace(path: string): Promise<void> {
   return invoke<void>("open_workspace", { path });
+}
+
+export function readBoard(workspace: string): Promise<TaskBoard> {
+  return invoke<TaskBoard>("read_board", { workspace });
 }
 
 export function startChat(job: ChatStart): Promise<void> {

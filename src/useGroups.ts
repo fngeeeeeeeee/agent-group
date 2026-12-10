@@ -205,6 +205,9 @@ export function useGroups() {
           case "agent":
             em.agent(e.agent, e.state);
             break;
+          case "board":
+            em.board(e.board);
+            break;
         }
       })
       .then((un) => {
@@ -299,6 +302,23 @@ export function useGroups() {
     () => groups.find((g) => g.id === activeId) ?? null,
     [groups, activeId],
   );
+
+  // 切群 / 换文件夹时把磁盘上的任务板读回来；会话期间由 board 事件持续更新
+  const activeGroupId = active?.id ?? "";
+  const activeWorkspace = active?.workspace ?? "";
+  useEffect(() => {
+    if (!api.IS_TAURI || !activeGroupId || !activeWorkspace) return;
+    let cancelled = false;
+    void api
+      .readBoard(activeWorkspace)
+      .then((b) => {
+        if (!cancelled) patch(activeGroupId, () => ({ board: b }));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [activeGroupId, activeWorkspace, patch]);
 
   const joined = useMemo(
     () => (active ? KINDS.filter((k) => active.members[k].joined) : []),
