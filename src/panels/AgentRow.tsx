@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { pickCliPath } from "../api";
 import { AGENTS, KINDS } from "../types";
 import type { AgentKind, AgentRuntime, CliStatus, MemberState } from "../types";
 
@@ -14,6 +16,8 @@ type Props = {
   disabled?: boolean;
   onLeader?: (kind: AgentKind) => void;
   onRemove?: (kind: AgentKind) => void;
+  cliPath?: string | null;
+  onCliPathChange?: (path: string | null) => void;
 };
 
 export default function AgentRow({
@@ -26,20 +30,33 @@ export default function AgentRow({
   disabled,
   onLeader,
   onRemove,
+  cliPath,
+  onCliPathChange,
 }: Props) {
   const meta = AGENTS[kind];
-  const usable = Boolean(status?.ok);
+  const [picking, setPicking] = useState(false);
+  const [pathError, setPathError] = useState("");
+  const usable = Boolean(cliPath || status?.ok);
   const off = disabled ?? !usable;
   const sub =
     live === "running"
       ? "运行中…"
       : live === "error"
         ? "调用出错"
-        : !status
-          ? "未检测到"
-          : status.ok
-            ? status.version || status.detail
-            : status.detail;
+        : cliPath || status?.version || status?.detail || "未检测到";
+
+  async function choosePath() {
+    setPicking(true);
+    setPathError("");
+    try {
+      const path = await pickCliPath(cliPath);
+      if (path) onCliPathChange?.(path);
+    } catch (error) {
+      setPathError(String(error));
+    } finally {
+      setPicking(false);
+    }
+  }
 
   return (
     <div
@@ -75,8 +92,35 @@ export default function AgentRow({
         </div>
       )}
 
-      {onLeader || onRemove ? (
+      {(onCliPathChange || onLeader || onRemove) && (
         <div className="ag-agent-actions">
+          {onCliPathChange && (
+            <>
+              <button
+                type="button"
+                className="ag-minibtn"
+                disabled={picking}
+                aria-label={`选择 ${meta.name} CLI 路径`}
+                onClick={() => void choosePath()}
+              >
+                {picking ? "检测中…" : cliPath ? "换路径" : "选路径"}
+              </button>
+              {cliPath && (
+                <button
+                  type="button"
+                  className="ag-minibtn"
+                  disabled={picking}
+                  aria-label={`恢复 ${meta.name} CLI 自动检测`}
+                  onClick={() => {
+                    setPathError("");
+                    onCliPathChange(null);
+                  }}
+                >
+                  用自动
+                </button>
+              )}
+            </>
+          )}
           {onLeader && !isLeader && (
             <button
               type="button"
@@ -98,9 +142,8 @@ export default function AgentRow({
             </button>
           )}
         </div>
-      ) : (
-        <span />
       )}
+      {pathError && <p className="ag-agent-path-error" role="alert">{pathError}</p>}
     </div>
   );
 }
@@ -128,7 +171,7 @@ function Line({
 }
 
 function Sub({ text }: { text: string }) {
-  return <span className="ag-agent-sub">{text}</span>;
+  return <span className="ag-agent-sub" title={text}>{text}</span>;
 }
 
 export function joinedKinds(members: Record<AgentKind, MemberState>): AgentKind[] {

@@ -78,6 +78,17 @@ pub async fn detect_clis() -> Vec<CliStatus> {
 }
 
 #[tauri::command]
+pub async fn check_cli_path(path: String) -> Result<(), String> {
+    let path = PathBuf::from(path);
+    if !path.is_absolute() || !path.is_file() {
+        return Err("请选择一个存在的 CLI 可执行文件".into());
+    }
+    process::check_cli_version(&path)
+        .await
+        .map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
 pub fn load_config() -> Result<Config, String> {
     config::load().map_err(|e| e.to_string())
 }

@@ -68,19 +68,24 @@ function toMemberConfigs(members: Record<AgentKind, MemberState>): MemberConfig[
     name: AGENTS[k].name,
     cli: k,
     is_leader: members[k].role === "leader",
-    model: null,
-    cli_path: null,
+    model: members[k].model ?? null,
+    cli_path: members[k].cli_path ?? null,
   }));
 }
 
 function groupFromConfig(gc: GroupConfig): Group {
   const members = initialMembers();
   for (const m of gc.members ?? []) {
-    members[m.cli] = { joined: true, role: m.is_leader ? "leader" : "member" };
+    members[m.cli] = {
+      joined: true,
+      role: m.is_leader ? "leader" : "member",
+      model: m.model,
+      cli_path: m.cli_path,
+    };
   }
   const joined = KINDS.filter((k) => members[k].joined);
   if (joined.length > 0 && !joined.some((k) => members[k].role === "leader")) {
-    members[joined[0]] = { joined: true, role: "leader" };
+    members[joined[0]] = { ...members[joined[0]], role: "leader" };
   }
   return emptyGroup({ id: gc.id, name: gc.name, workspace: gc.workspace ?? "", members });
 }
@@ -340,13 +345,21 @@ export function useGroups() {
   }, [active, joined, leader]);
 
   const createGroup = useCallback(
-    (input: { kinds: AgentKind[]; name?: string; workspace?: string; leader?: AgentKind }) => {
+    (input: {
+      kinds: AgentKind[];
+      name?: string;
+      workspace?: string;
+      leader?: AgentKind;
+      cliPaths?: Partial<Record<AgentKind, string | null>>;
+    }) => {
       const kinds = KINDS.filter((k) => input.kinds.includes(k));
       const members = initialMembers();
-      for (const k of kinds) members[k] = { joined: true, role: "member" };
+      for (const k of kinds) {
+        members[k] = { joined: true, role: "member", cli_path: input.cliPaths?.[k] };
+      }
       const lead =
         input.leader && kinds.includes(input.leader) ? input.leader : kinds[0];
-      if (lead) members[lead] = { joined: true, role: "leader" };
+      if (lead) members[lead].role = "leader";
       const g = emptyGroup({
         id: nextGroupId(),
         name: input.name?.trim() || "",
@@ -370,10 +383,10 @@ export function useGroups() {
         for (const k of kinds) {
           if (members[k].joined) continue;
           if (!hasLeader) {
-            members[k] = { joined: true, role: "leader" };
+            members[k] = { ...members[k], joined: true, role: "leader" };
             hasLeader = true;
           } else {
-            members[k] = { joined: true, role: "member" };
+            members[k] = { ...members[k], joined: true, role: "member" };
           }
         }
         return { members, updatedAt: Date.now() };
@@ -392,7 +405,7 @@ export function useGroups() {
         };
         if (g.members[kind].role === "leader") {
           const fallback = KINDS.find((k) => k !== kind && members[k].joined);
-          if (fallback) members[fallback] = { joined: true, role: "leader" };
+          if (fallback) members[fallback] = { ...members[fallback], role: "leader" };
         }
         return { members, updatedAt: Date.now() };
       });
@@ -410,6 +423,15 @@ export function useGroups() {
         }
         return { members, updatedAt: Date.now() };
       });
+    },
+    [patch],
+  );
+
+  const setCliPath = useCallback(
+    (gid: string, kind: AgentKind, path: string | null) => {
+      patch(gid, (g) => ({
+        members: { ...g.members, [kind]: { ...g.members[kind], cli_path: path } },
+      }));
     },
     [patch],
   );
@@ -635,6 +657,7 @@ export function useGroups() {
     invite,
     removeMember,
     makeLeader,
+    setCliPath,
     renameGroup,
     deleteGroup,
     setDraft,

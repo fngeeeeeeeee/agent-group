@@ -385,6 +385,13 @@ button.ag-agent-main:disabled {
   gap: var(--spacing-1);
 }
 
+.ag-agent-path-error {
+  grid-column: 2 / -1;
+  margin: 0;
+  font-size: var(--font-size-xs);
+  overflow-wrap: anywhere;
+}
+
 .ag-pill {
   font-family: var(--font-family-code);
   font-size: var(--font-size-2xs);
@@ -411,7 +418,12 @@ button.ag-agent-main:disabled {
   padding: 1px 8px;
 }
 
-.ag-minibtn:hover {
+.ag-minibtn:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
+.ag-minibtn:hover:not(:disabled) {
   color: var(--color-text-primary);
   border-color: var(--color-text-secondary);
 }

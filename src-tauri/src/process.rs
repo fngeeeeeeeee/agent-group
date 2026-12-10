@@ -378,24 +378,38 @@ pub fn which(exe: &str) -> Option<PathBuf> {
 
 /// 探测 `--version`，供界面的连通性自检。prefix 为 npx 之类的中转参数。
 pub async fn version_of(program: &Path, prefix: &[std::ffi::OsString]) -> Option<String> {
-    let mut args: Vec<std::ffi::OsString> = prefix.to_vec();
-    args.push("--version".into());
-    let spec = CommandSpec {
-        program: program.to_path_buf(),
-        args,
-        cwd: std::env::current_dir().ok()?,
-        stdin_data: None,
-    };
-    let child = build_command(&spec).spawn().ok()?;
-    let out = tokio::time::timeout(Duration::from_secs(30), child.wait_with_output())
-        .await
-        .ok()?
-        .ok()?;
+    let out = version_output(program, prefix).await.ok()?;
     let text = String::from_utf8_lossy(&out.stdout);
     text.lines()
         .map(str::trim)
         .find(|l| !l.is_empty())
         .map(str::to_string)
+}
+
+pub async fn check_cli_version(program: &Path) -> Result<()> {
+    let out = version_output(program, &[]).await?;
+    if !out.status.success() {
+        return Err(anyhow!("CLI 无法完成 --version（退出状态：{}）", out.status));
+    }
+    Ok(())
+}
+
+async fn version_output(program: &Path, prefix: &[OsString]) -> Result<std::process::Output> {
+    let mut args: Vec<std::ffi::OsString> = prefix.to_vec();
+    args.push("--version".into());
+    let spec = CommandSpec {
+        program: program.to_path_buf(),
+        args,
+        cwd: std::env::current_dir()?,
+        stdin_data: None,
+    };
+    let child = build_command(&spec)
+        .kill_on_drop(true)
+        .spawn()
+        .context("无法启动 CLI")?;
+    Ok(tokio::time::timeout(Duration::from_secs(30), child.wait_with_output())
+        .await
+        .context("CLI --version 超时")??)
 }
 
 fn ext_lower(p: &Path) -> String {

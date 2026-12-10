@@ -44,13 +44,10 @@ pub fn adapter_for(kind: AgentKind, program: PathBuf) -> Box<dyn AgentAdapter> {
 pub fn resolve_adapter(kind: AgentKind, override_path: Option<&str>) -> Result<Box<dyn AgentAdapter>> {
     if let Some(raw) = override_path.map(str::trim).filter(|s| !s.is_empty()) {
         let path = PathBuf::from(raw);
-        if !path.exists() {
-            return Err(anyhow::anyhow!("指定的路径不存在：{}", path.display()));
+        if !path.is_file() {
+            return Err(anyhow::anyhow!("指定的 CLI 文件不存在：{}", path.display()));
         }
-        return Ok(match kind {
-            AgentKind::Dsh => Box::new(dsh::Dsh { program: path, prefix: Vec::new() }),
-            _ => adapter_for(kind, path),
-        });
+        return Ok(adapter_for(kind, path));
     }
 
     match kind {

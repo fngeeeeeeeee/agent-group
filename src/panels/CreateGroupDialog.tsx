@@ -16,6 +16,7 @@ type Props = {
     name: string;
     workspace: string;
     leader?: AgentKind;
+    cliPaths: Partial<Record<AgentKind, string | null>>;
   }) => void;
 };
 
@@ -26,8 +27,10 @@ export default function CreateGroupDialog({ clis, onClose, onCreate }: Props) {
   const [leader, setLeader] = useState<AgentKind | null>(null);
   const [workspace, setWorkspace] = useState("");
   const [picking, setPicking] = useState(false);
+  const [cliPaths, setCliPaths] = useState<Partial<Record<AgentKind, string | null>>>({});
 
-  const usable = KINDS.filter((k) => byKind.get(k)?.ok);
+  const usable = KINDS.filter((k) => cliPaths[k] || byKind.get(k)?.ok);
+  const selected = picked.filter((k) => usable.includes(k));
 
   function toggle(kind: AgentKind) {
     setPicked((prev) =>
@@ -63,26 +66,31 @@ export default function CreateGroupDialog({ clis, onClose, onCreate }: Props) {
           <div className="ag-form">
             <section>
               <div className="ag-panel-label">拉谁进群</div>
-              {usable.length === 0 ? (
+              {usable.length === 0 && (
                 <p className="ag-panel-hint">
-                  一个可用的 CLI 都没检测到。先装一个，或者点顶栏的「检测 CLI」再试。
+                  没检测到可用的 CLI。已安装的 CLI 可以手动选路径。
                 </p>
-              ) : (
-                <div className="ag-agent-list">
-                  {KINDS.map((kind) => (
-                    <AgentRow
-                      key={kind}
-                      kind={kind}
-                      status={byKind.get(kind)}
-                      live="idle"
-                      isLeader={false}
-                      checked={picked.includes(kind)}
-                      onSelect={toggle}
-                      disabled={!byKind.get(kind)?.ok}
-                    />
-                  ))}
-                </div>
               )}
+              <div className="ag-agent-list">
+                {KINDS.map((kind) => (
+                  <AgentRow
+                    key={kind}
+                    kind={kind}
+                    status={byKind.get(kind)}
+                    live="idle"
+                    isLeader={false}
+                    checked={selected.includes(kind)}
+                    onSelect={toggle}
+                    cliPath={cliPaths[kind]}
+                    onCliPathChange={api.IS_TAURI ? (path) => {
+                      setCliPaths((prev) => ({ ...prev, [kind]: path }));
+                      if (!path && !byKind.get(kind)?.ok) {
+                        setPicked((prev) => prev.filter((k) => k !== kind));
+                      }
+                    } : undefined}
+                  />
+                ))}
+              </div>
             </section>
 
             <section>
@@ -93,17 +101,17 @@ export default function CreateGroupDialog({ clis, onClose, onCreate }: Props) {
                 id="ag-group-name"
                 className="ag-input"
                 value={name}
-                placeholder={suggestName(picked)}
+                placeholder={suggestName(selected)}
                 onChange={(e) => setName(e.target.value)}
               />
               <p className="ag-panel-hint">不填就用成员名自动拼一个，之后还能改。</p>
             </section>
 
-            {picked.length > 0 && (
+            {selected.length > 0 && (
               <section>
                 <div className="ag-panel-label">谁是 Leader</div>
                 <div className="ag-chips">
-                  {picked.map((kind) => (
+                  {selected.map((kind) => (
                     <button
                       key={kind}
                       type="button"
@@ -155,9 +163,9 @@ export default function CreateGroupDialog({ clis, onClose, onCreate }: Props) {
             <Button
               label="创建群聊"
               variant="primary"
-              isDisabled={picked.length === 0}
+              isDisabled={selected.length === 0}
               onClick={() =>
-                onCreate({ kinds: picked, name, workspace, leader: leader ?? undefined })
+                onCreate({ kinds: selected, name, workspace, leader: leader ?? undefined, cliPaths })
               }
             />
           </div>

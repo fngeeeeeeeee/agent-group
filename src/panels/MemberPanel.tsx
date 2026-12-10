@@ -1,6 +1,7 @@
 import { Button } from "@astryxdesign/core/Button";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { Layout } from "@astryxdesign/core/Layout";
+import { IS_TAURI } from "../api";
 import { KINDS } from "../types";
 import type { AgentKind, AgentRuntime, CliStatus, MemberState } from "../types";
 import AgentRow from "./AgentRow";
@@ -13,6 +14,7 @@ type Props = {
   onInvite: (kinds: AgentKind[]) => void;
   onRemove: (kind: AgentKind) => void;
   onLeader: (kind: AgentKind) => void;
+  onCliPathChange: (kind: AgentKind, path: string | null) => void;
   onClose: () => void;
 };
 
@@ -24,6 +26,7 @@ export default function MemberPanel({
   onInvite,
   onRemove,
   onLeader,
+  onCliPathChange,
   onClose,
 }: Props) {
   const byKind = new Map(clis.map((c) => [c.kind, c]));
@@ -52,6 +55,8 @@ export default function MemberPanel({
                       disabled={false}
                       onLeader={onLeader}
                       onRemove={onRemove}
+                      cliPath={members[kind].cli_path}
+                      onCliPathChange={IS_TAURI ? (path) => onCliPathChange(kind, path) : undefined}
                     />
                   ))}
                 </div>
@@ -72,7 +77,8 @@ export default function MemberPanel({
                         live={runtime[kind]}
                         isLeader={false}
                         onSelect={(k) => onInvite([k])}
-                        disabled={!status?.ok}
+                        cliPath={members[kind].cli_path}
+                        onCliPathChange={IS_TAURI ? (path) => onCliPathChange(kind, path) : undefined}
                       />
                     );
                   })}

@@ -20,7 +20,12 @@ export type CliStatus = {
 
 export type Role = "leader" | "member";
 
-export type MemberState = { joined: boolean; role: Role };
+export type MemberState = {
+  joined: boolean;
+  role: Role;
+  model?: string | null;
+  cli_path?: string | null;
+};
 
 export type ChatMessage = {
   id: string;

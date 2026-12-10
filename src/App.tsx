@@ -172,6 +172,7 @@ export default function App() {
 
       {members && a && (
         <MemberPanel
+          key={a.id}
           title={g.activeTitle}
           clis={g.clis}
           members={a.members}
@@ -179,6 +180,7 @@ export default function App() {
           onInvite={(kinds) => g.invite(a.id, kinds)}
           onRemove={(kind) => g.removeMember(a.id, kind)}
           onLeader={(kind) => g.makeLeader(a.id, kind)}
+          onCliPathChange={(kind, path) => g.setCliPath(a.id, kind, path)}
           onClose={() => setMembers(false)}
         />
       )}

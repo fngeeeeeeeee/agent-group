@@ -24,6 +24,17 @@ export async function pickWorkspace(): Promise<string | null> {
   return typeof picked === "string" ? picked : null;
 }
 
+export async function pickCliPath(currentPath?: string | null): Promise<string | null> {
+  const picked = await open({
+    title: "选择 CLI 可执行文件",
+    defaultPath: currentPath ?? undefined,
+    filters: [{ name: "CLI 可执行文件", extensions: ["exe", "cmd", "bat", "com"] }],
+  });
+  if (typeof picked !== "string") return null;
+  await invoke("check_cli_path", { path: picked });
+  return picked;
+}
+
 export function loadConfig(): Promise<Config> {
   return invoke<Config>("load_config");
 }
