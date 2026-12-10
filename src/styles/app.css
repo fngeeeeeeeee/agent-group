@@ -307,6 +307,21 @@ body {
   color: var(--color-text-error);
 }
 
+/* 右键菜单：按鼠标位置定位，覆盖 .ag-menu 自身的绝对定位 */
+.ag-menu.ag-ctxmenu {
+  position: fixed;
+  top: auto;
+  right: auto;
+  z-index: 31;
+  min-width: 180px;
+}
+
+.ag-menu-divider {
+  height: 1px;
+  margin: 4px 2px;
+  background: var(--color-border);
+}
+
 /* agent 行（拉群、成员面板共用） */
 .ag-agent-list {
   display: flex;

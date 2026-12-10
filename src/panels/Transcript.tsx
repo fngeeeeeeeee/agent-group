@@ -44,7 +44,12 @@ export default function Transcript({ messages, session, running, ready }: Props)
         const color = isUser ? "var(--color-text-secondary)" : AGENTS[m.agent ?? "claude"].color;
 
         return (
-          <article key={m.id} className="ag-msg" data-error={m.error ? "true" : undefined}>
+          <article
+            key={m.id}
+            className="ag-msg"
+            data-msg-id={m.id}
+            data-error={m.error ? "true" : undefined}
+          >
             <span
               aria-hidden="true"
               style={{

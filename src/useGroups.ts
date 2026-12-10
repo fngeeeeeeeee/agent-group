@@ -395,6 +395,26 @@ export function useGroups() {
     [say, setGroupWorkspace],
   );
 
+  const openWorkspace = useCallback(
+    async (gid: string) => {
+      const g = groupsRef.current.find((x) => x.id === gid);
+      if (!g?.workspace) {
+        say(gid, "这个群还没有工作文件夹。", true);
+        return;
+      }
+      if (!api.IS_TAURI) {
+        say(gid, "演示环境打不开系统文件夹；桌面应用里可以。");
+        return;
+      }
+      try {
+        await api.openWorkspace(g.workspace);
+      } catch (e) {
+        say(gid, `打不开文件夹：${String(e)}`, true);
+      }
+    },
+    [say],
+  );
+
   const send = useCallback(
     async (gid: string, raw: string) => {
       const text = raw.trim();
@@ -542,6 +562,7 @@ export function useGroups() {
     setDraft,
     setGroupWorkspace,
     chooseWorkspace,
+    openWorkspace,
     send,
     pause,
     resume,

@@ -73,6 +73,7 @@ pub fn run() {
             commands::detect_clis,
             commands::load_config,
             commands::save_config,
+            commands::open_workspace,
             commands::run_once,
         ])
         .run(tauri::generate_context!());

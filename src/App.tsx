@@ -13,7 +13,10 @@ import SettingsDialog from "./panels/SettingsDialog";
 import TopBar from "./panels/TopBar";
 import Transcript from "./panels/Transcript";
 import { KINDS } from "./types";
+import { copyText } from "./ui/clipboard";
 import Shell from "./ui/Shell";
+import { ContextMenuView, useContextMenu } from "./ui/contextMenu";
+import type { MenuItem } from "./ui/contextMenu";
 import { useGroups } from "./useGroups";
 
 export default function App() {
@@ -24,6 +27,44 @@ export default function App() {
 
   const a = g.active;
   const running = a ? (KINDS.find((k) => a.runtime[k] === "running") ?? null) : null;
+
+  // 右键菜单：输入框里交给系统自带的编辑菜单，其余位置换成应用自己的选项
+  function buildMenu(e: MouseEvent): MenuItem[] | null {
+    const target = e.target instanceof Element ? e.target : null;
+    if (target?.closest("input, textarea, [contenteditable='true']")) return null;
+
+    const items: MenuItem[] = [];
+
+    const selection = window.getSelection()?.toString().trim() ?? "";
+    if (selection) {
+      items.push({ label: "复制选中内容", run: () => void copyText(selection) });
+    }
+
+    const msgId = target?.closest<HTMLElement>("[data-msg-id]")?.dataset.msgId;
+    const msg = msgId && a ? a.messages.find((m) => m.id === msgId) : undefined;
+    if (msg) {
+      items.push({ label: "复制这条消息", run: () => void copyText(msg.text) });
+    }
+    if (a && a.messages.length > 0) {
+      items.push({
+        label: "复制整个对话",
+        run: () =>
+          void copyText(a.messages.map((m) => `${m.from}：${m.text}`).join("\n\n")),
+      });
+    }
+    if (items.length > 0) items.push({ divider: true });
+
+    if (a?.workspace) {
+      items.push({ label: "打开工作文件夹", run: () => void g.openWorkspace(a.id) });
+    }
+    items.push({ label: "发起群聊", run: () => setCreating(true) });
+    items.push({ label: "检测 CLI", run: () => void g.detect() });
+    items.push({ label: "设置", run: () => setSettings(true) });
+
+    return items;
+  }
+
+  const { menu, close: closeMenu } = useContextMenu(buildMenu);
 
   return (
     <>
@@ -150,6 +191,8 @@ export default function App() {
           onClose={() => setSettings(false)}
         />
       )}
+
+      <ContextMenuView menu={menu} onClose={closeMenu} />
     </>
   );
 }

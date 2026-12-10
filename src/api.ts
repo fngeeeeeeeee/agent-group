@@ -23,6 +23,10 @@ export function saveConfig(config: Config): Promise<void> {
   return invoke<void>("save_config", { cfg: config });
 }
 
+export function openWorkspace(path: string): Promise<void> {
+  return invoke<void>("open_workspace", { path });
+}
+
 export function runOnce(o: {
   kind: AgentKind;
   prompt: string;

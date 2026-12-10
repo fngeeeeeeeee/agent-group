@@ -85,6 +85,28 @@ pub fn save_config(cfg: Config) -> Result<(), String> {
     config::save(&cfg).map_err(|e| e.to_string())
 }
 
+/// 右键菜单用：用系统文件管理器打开这个群的工作文件夹
+#[tauri::command]
+pub fn open_workspace(path: String) -> Result<(), String> {
+    let dir = PathBuf::from(&path);
+    if !dir.is_dir() {
+        return Err(format!("文件夹不存在：{path}"));
+    }
+
+    #[cfg(target_os = "windows")]
+    let program = "explorer";
+    #[cfg(target_os = "macos")]
+    let program = "open";
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let program = "xdg-open";
+
+    std::process::Command::new(program)
+        .arg(&dir)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("打不开文件夹：{e}"))
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct RunOnceResult {
     pub text: String,
