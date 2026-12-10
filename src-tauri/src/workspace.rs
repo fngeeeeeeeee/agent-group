@@ -3,6 +3,7 @@
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub const GROUP_DIR: &str = ".group";
 pub const CHAT_MD: &str = "chat.md";
@@ -111,14 +112,17 @@ impl Workspace {
         }
     }
 
-    /// 每次调用的原始日志路径：runs/<时间>-<成员>.log
+    /// 每次调用的原始日志路径：runs/<时间>-<序号>-<成员>.log
+    /// 加了毫秒和进程内序号：两个群同时调同名 CLI 时不会撞文件名。
     pub fn new_run_log(&self, member: &str) -> PathBuf {
-        let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+        static RUN_SEQ: AtomicU64 = AtomicU64::new(0);
+        let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S%3f");
+        let seq = RUN_SEQ.fetch_add(1, Ordering::Relaxed);
         let safe: String = member
             .chars()
             .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
             .collect();
-        self.runs_dir().join(format!("{stamp}-{safe}.log"))
+        self.runs_dir().join(format!("{stamp}-{seq}-{safe}.log"))
     }
 }
 

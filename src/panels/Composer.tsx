@@ -66,7 +66,7 @@ export default function Composer({ value, target, session, busy, onChange, onSen
               <span style={{ color: "var(--color-text-secondary)" }}> · 由 Leader 分派</span>
             </>
           ) : (
-            "先在左侧加入成员并指定 Leader"
+            "点右上角「成员」把 agent 拉进群，并指定一位 Leader"
           )}
         </span>
         <Button

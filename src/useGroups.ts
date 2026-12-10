@@ -1,0 +1,553 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import * as api from "./api";
+import { runDemo } from "./demo";
+import type { DemoCtl, DemoEmit } from "./demo";
+import { MOCK_CLIS, MOCK_GROUPS } from "./mock";
+import {
+  AGENTS,
+  DEFAULT_LIMITS,
+  EMPTY_BOARD,
+  EMPTY_USAGE,
+  KINDS,
+  groupName,
+  initialMembers,
+} from "./types";
+import type {
+  AgentKind,
+  AgentRuntime,
+  ChatMessage,
+  CliStatus,
+  Config,
+  Group,
+  GroupConfig,
+  Limits,
+  MemberConfig,
+  MemberState,
+  Role,
+} from "./types";
+
+let seq = 0;
+const nextMsgId = () => `m${Date.now().toString(36)}-${seq++}`;
+const nextGroupId = () => `g${Date.now().toString(36)}-${seq++}`;
+
+type PartialMessage = Omit<ChatMessage, "id" | "ts"> & { id?: string; ts?: number };
+
+const idleRuntime = (): Record<AgentKind, AgentRuntime> => ({
+  claude: "idle",
+  codex: "idle",
+  agy: "idle",
+  dsh: "idle",
+});
+
+function emptyGroup(o: {
+  id: string;
+  name: string;
+  workspace?: string;
+  members?: Record<AgentKind, MemberState>;
+}): Group {
+  const now = Date.now();
+  return {
+    id: o.id,
+    name: o.name,
+    workspace: o.workspace ?? "",
+    members: o.members ?? initialMembers(),
+    draft: "",
+    messages: [],
+    session: "idle",
+    usage: { ...EMPTY_USAGE },
+    board: { ...EMPTY_BOARD, todo: [], doing: [], done: [], blocked: [] },
+    turn: null,
+    runtime: idleRuntime(),
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+function toMemberConfigs(members: Record<AgentKind, MemberState>): MemberConfig[] {
+  return KINDS.filter((k) => members[k].joined).map((k) => ({
+    name: AGENTS[k].name,
+    cli: k,
+    is_leader: members[k].role === "leader",
+    model: null,
+    cli_path: null,
+  }));
+}
+
+function groupFromConfig(gc: GroupConfig): Group {
+  const members = initialMembers();
+  for (const m of gc.members ?? []) {
+    members[m.cli] = { joined: true, role: m.is_leader ? "leader" : "member" };
+  }
+  const joined = KINDS.filter((k) => members[k].joined);
+  if (joined.length > 0 && !joined.some((k) => members[k].role === "leader")) {
+    members[joined[0]] = { joined: true, role: "leader" };
+  }
+  return emptyGroup({ id: gc.id, name: gc.name, workspace: gc.workspace ?? "", members });
+}
+
+// 浏览器预览时用演示数据；模块级常量保证 StrictMode 双渲染拿到同一批 id
+const SEED: Group[] = api.IS_TAURI ? [] : MOCK_GROUPS;
+
+export function useGroups() {
+  const [clis, setClis] = useState<CliStatus[]>(() => (api.IS_TAURI ? [] : MOCK_CLIS));
+  const [limits, setLimits] = useState<Limits>(DEFAULT_LIMITS);
+  const [bypass, setBypass] = useState(false);
+  const [detecting, setDetecting] = useState(false);
+  const [hydrated, setHydrated] = useState(!api.IS_TAURI);
+  const [bootError, setBootError] = useState<string | null>(null);
+
+  const groupsRef = useRef<Group[]>(SEED);
+  const [groups, setGroupsState] = useState<Group[]>(groupsRef.current);
+  const activeIdRef = useRef<string | null>(SEED[0]?.id ?? null);
+  const [activeId, setActiveId] = useState<string | null>(activeIdRef.current);
+
+  // 提交函数：先同步更新 ref，异步回调才拿得到最新值
+  const setGroups = useCallback((fn: (prev: Group[]) => Group[]) => {
+    const next = fn(groupsRef.current);
+    groupsRef.current = next;
+    setGroupsState(next);
+  }, []);
+
+  const patch = useCallback(
+    (id: string, fn: (g: Group) => Partial<Group>) => {
+      setGroups((prev) => prev.map((g) => (g.id === id ? { ...g, ...fn(g) } : g)));
+    },
+    [setGroups],
+  );
+
+  const pushMsg = useCallback(
+    (id: string, m: PartialMessage) => {
+      patch(id, (g) => ({
+        messages: [...g.messages, { ...m, id: m.id ?? nextMsgId(), ts: m.ts ?? Date.now() }],
+        updatedAt: Date.now(),
+      }));
+    },
+    [patch],
+  );
+
+  const say = useCallback(
+    (id: string, text: string, error = false) =>
+      pushMsg(id, { kind: "system", from: "系统", text, error }),
+    [pushMsg],
+  );
+
+  const select = useCallback((id: string | null) => {
+    activeIdRef.current = id;
+    setActiveId(id);
+  }, []);
+
+  const emitFor = useCallback(
+    (gid: string): DemoEmit => ({
+      message: (m) => pushMsg(gid, m),
+      state: (s) => patch(gid, () => ({ session: s })),
+      turn: (t) => patch(gid, () => ({ turn: t })),
+      usage: (u) => patch(gid, () => ({ usage: u })),
+      agent: (k, s) => patch(gid, (g) => ({ runtime: { ...g.runtime, [k]: s } })),
+      board: (b) => patch(gid, () => ({ board: b })),
+    }),
+    [patch, pushMsg],
+  );
+
+  const detect = useCallback(async () => {
+    setDetecting(true);
+    try {
+      const list = await api.detectClis();
+      setClis(list);
+      const usable = list.filter((c) => c.ok);
+      const text = `检测完成：${usable.length} 个可用（${
+        usable.map((c) => AGENTS[c.kind].name).join("、") || "无"
+      }）。点左上角 ＋ 发起群聊，勾选要进群的成员。`;
+      const target = activeIdRef.current;
+      if (target) say(target, text);
+    } catch (e) {
+      const target = activeIdRef.current;
+      if (target) say(target, `检测失败：${String(e)}`, true);
+    } finally {
+      setDetecting(false);
+    }
+  }, [say]);
+
+  const bootRef = useRef(false);
+
+  // 启动：桌面应用里读配置恢复各个群；浏览器里直接用演示数据
+  useEffect(() => {
+    if (bootRef.current || !api.IS_TAURI) return;
+    bootRef.current = true;
+    void (async () => {
+      let restored: Group[] = [];
+      let wanted: string | null = null;
+      try {
+        const cfg = await api.loadConfig();
+        if (cfg.limits) setLimits({ ...DEFAULT_LIMITS, ...cfg.limits });
+        setBypass(Boolean(cfg.bypass_permissions));
+        restored = (cfg.groups ?? []).map(groupFromConfig);
+        wanted = cfg.active_group_id;
+      } catch (e) {
+        // 配置读不出来就不写盘，免得把用户手上的文件盖掉
+        setBootError(`读取配置失败：${String(e)}`);
+        return;
+      }
+      setGroups(() => restored);
+      select(
+        wanted && restored.some((g) => g.id === wanted)
+          ? wanted
+          : (restored[0]?.id ?? null),
+      );
+      setHydrated(true);
+      await detect();
+    })();
+  }, [detect, select, setGroups]);
+
+  // 只把"成员 / 文件夹 / 群名"这类结构落盘；聊天记录不写
+  const persistJson = useMemo(
+    () =>
+      JSON.stringify({
+        groups: groups.map(({ id, name, workspace, members }) => ({
+          id,
+          name,
+          workspace: workspace || null,
+          members: toMemberConfigs(members),
+        })),
+        active_group_id: activeId,
+        limits,
+        bypass_permissions: bypass,
+      }),
+    [groups, activeId, limits, bypass],
+  );
+
+  const saveWarned = useRef(false);
+
+  useEffect(() => {
+    if (!api.IS_TAURI || !hydrated) return;
+    const t = setTimeout(() => {
+      void api.saveConfig(JSON.parse(persistJson) as Config).catch((e) => {
+        if (saveWarned.current) return;
+        saveWarned.current = true;
+        const target = activeIdRef.current;
+        if (target) {
+          say(
+            target,
+            `配置没能存到磁盘：${String(e)}。现在能正常用，但重启后群和成员会丢。`,
+            true,
+          );
+        }
+      });
+    }, 500);
+    return () => clearTimeout(t);
+  }, [persistJson, hydrated, say]);
+
+  const ctlRefs = useRef<Map<string, DemoCtl>>(new Map());
+
+  useEffect(
+    () => () => {
+      for (const c of ctlRefs.current.values()) c.stopped = true;
+    },
+    [],
+  );
+
+  const active = useMemo(
+    () => groups.find((g) => g.id === activeId) ?? null,
+    [groups, activeId],
+  );
+
+  const joined = useMemo(
+    () => (active ? KINDS.filter((k) => active.members[k].joined) : []),
+    [active],
+  );
+
+  const leader = useMemo(
+    () => joined.find((k) => active!.members[k].role === "leader"),
+    [active, joined],
+  );
+
+  const missing = useMemo(() => {
+    if (!active) return [];
+    const out: string[] = [];
+    if (!active.workspace) out.push("工作文件夹");
+    if (joined.length === 0) out.push("成员");
+    else if (!leader) out.push("Leader");
+    return out;
+  }, [active, joined, leader]);
+
+  const createGroup = useCallback(
+    (input: { kinds: AgentKind[]; name?: string; workspace?: string; leader?: AgentKind }) => {
+      const kinds = KINDS.filter((k) => input.kinds.includes(k));
+      const members = initialMembers();
+      for (const k of kinds) members[k] = { joined: true, role: "member" };
+      const lead =
+        input.leader && kinds.includes(input.leader) ? input.leader : kinds[0];
+      if (lead) members[lead] = { joined: true, role: "leader" };
+      const g = emptyGroup({
+        id: nextGroupId(),
+        name: input.name?.trim() || "",
+        workspace: input.workspace ?? "",
+        members,
+      });
+      setGroups((prev) => [...prev, g]);
+      select(g.id);
+      return g.id;
+    },
+    [select, setGroups],
+  );
+
+  const invite = useCallback(
+    (gid: string, kinds: AgentKind[]) => {
+      patch(gid, (g) => {
+        const members = { ...g.members };
+        let hasLeader = KINDS.some(
+          (k) => members[k].joined && members[k].role === "leader",
+        );
+        for (const k of kinds) {
+          if (members[k].joined) continue;
+          if (!hasLeader) {
+            members[k] = { joined: true, role: "leader" };
+            hasLeader = true;
+          } else {
+            members[k] = { joined: true, role: "member" };
+          }
+        }
+        return { members, updatedAt: Date.now() };
+      });
+    },
+    [patch],
+  );
+
+  const removeMember = useCallback(
+    (gid: string, kind: AgentKind) => {
+      patch(gid, (g) => {
+        if (!g.members[kind].joined) return {};
+        const members = {
+          ...g.members,
+          [kind]: { joined: false, role: "member" as Role },
+        };
+        if (g.members[kind].role === "leader") {
+          const fallback = KINDS.find((k) => k !== kind && members[k].joined);
+          if (fallback) members[fallback] = { joined: true, role: "leader" };
+        }
+        return { members, updatedAt: Date.now() };
+      });
+    },
+    [patch],
+  );
+
+  const makeLeader = useCallback(
+    (gid: string, kind: AgentKind) => {
+      patch(gid, (g) => {
+        if (!g.members[kind].joined) return {};
+        const members = {} as Record<AgentKind, MemberState>;
+        for (const k of KINDS) {
+          members[k] = { ...g.members[k], role: k === kind ? "leader" : "member" };
+        }
+        return { members, updatedAt: Date.now() };
+      });
+    },
+    [patch],
+  );
+
+  const renameGroup = useCallback(
+    (gid: string, name: string) => {
+      patch(gid, () => ({ name: name.trim(), updatedAt: Date.now() }));
+    },
+    [patch],
+  );
+
+  const deleteGroup = useCallback(
+    (gid: string) => {
+      const ctl = ctlRefs.current.get(gid);
+      if (ctl) ctl.stopped = true;
+      ctlRefs.current.delete(gid);
+      setGroups((prev) => prev.filter((g) => g.id !== gid));
+      if (activeIdRef.current === gid) {
+        select(groupsRef.current[0]?.id ?? null);
+      }
+    },
+    [select, setGroups],
+  );
+
+  const setDraft = useCallback(
+    (gid: string, text: string) => patch(gid, () => ({ draft: text })),
+    [patch],
+  );
+
+  const setGroupWorkspace = useCallback(
+    (gid: string, workspace: string) =>
+      patch(gid, () => ({ workspace, updatedAt: Date.now() })),
+    [patch],
+  );
+
+  const chooseWorkspace = useCallback(
+    async (gid: string) => {
+      if (!api.IS_TAURI) {
+        say(gid, "演示环境的文件夹是固定的；真正选文件夹要在桌面应用里。");
+        return;
+      }
+      try {
+        const picked = await api.pickWorkspace();
+        if (!picked) return;
+        if (picked !== groupsRef.current.find((g) => g.id === gid)?.workspace) {
+          setGroupWorkspace(gid, picked);
+          say(gid, `工作文件夹已切换到 ${picked}`);
+        }
+      } catch (e) {
+        say(gid, `选择文件夹失败：${String(e)}`, true);
+      }
+    },
+    [say, setGroupWorkspace],
+  );
+
+  const send = useCallback(
+    async (gid: string, raw: string) => {
+      const text = raw.trim();
+      if (!text) return;
+      const snap = groupsRef.current.find((g) => g.id === gid);
+      if (!snap) return;
+
+      patch(gid, () => ({ draft: "" }));
+      pushMsg(gid, { kind: "user", from: "你", text });
+
+      const kinds = KINDS.filter((k) => snap.members[k].joined);
+      const lead = kinds.find((k) => snap.members[k].role === "leader");
+
+      if (!snap.workspace) {
+        say(gid, "这个群还没有工作文件夹，先点群名右边选一个。", true);
+        return;
+      }
+      if (!lead) {
+        say(gid, "这个群还没有 Leader，点右上角「成员」设一位。", true);
+        return;
+      }
+
+      if (!api.IS_TAURI) {
+        if (snap.session === "running" || snap.session === "paused") {
+          say(
+            gid,
+            snap.session === "paused"
+              ? "已暂停，这句会在继续后转达给 Leader。"
+              : "已插话，这句会在当前这次调用结束后转达给 Leader。",
+          );
+          return;
+        }
+        const prevCtl = ctlRefs.current.get(gid);
+        if (prevCtl) prevCtl.stopped = true;
+        const ctl: DemoCtl = { paused: false, stopped: false };
+        ctlRefs.current.set(gid, ctl);
+        runDemo(text, emitFor(gid), ctl).catch((e) => {
+          say(gid, `演示脚本出错：${String(e)}`, true);
+          patch(gid, () => ({ session: "error" }));
+        });
+        return;
+      }
+
+      // 桌面应用：调度器还没接通，这一句先直接交给 Leader 跑一次
+      patch(gid, () => ({
+        session: "running",
+        runtime: { ...idleRuntime(), [lead]: "running" },
+      }));
+      try {
+        const r = await api.runOnce({
+          kind: lead,
+          prompt: text,
+          cwd: snap.workspace,
+          bypass,
+          timeoutSecs: limits.per_call_timeout_secs,
+        });
+        patch(gid, (g) => ({
+          session: "done",
+          runtime: { ...g.runtime, [lead]: "idle" },
+          usage: {
+            ...g.usage,
+            calls: g.usage.calls + 1,
+            elapsedSec: g.usage.elapsedSec + Math.round(r.secs),
+          },
+        }));
+        pushMsg(gid, {
+          kind: "agent",
+          from: AGENTS[lead].name,
+          agent: lead,
+          role: "leader",
+          text: r.text,
+          meta: `${r.secs.toFixed(1)}s · 退出码 ${String(r.exit)}${r.timed_out ? " · 超时" : ""}`,
+        });
+      } catch (e) {
+        say(gid, String(e), true);
+        patch(gid, (g) => ({
+          session: "error",
+          runtime: { ...g.runtime, [lead]: "idle" },
+        }));
+      }
+    },
+    [bypass, emitFor, limits, patch, pushMsg, say],
+  );
+
+  const pause = useCallback(
+    (gid: string) => {
+      const g = groupsRef.current.find((x) => x.id === gid);
+      if (!g || g.session !== "running") return;
+      const ctl = ctlRefs.current.get(gid);
+      if (ctl) ctl.paused = true;
+      patch(gid, () => ({ session: "paused" }));
+      say(gid, "已暂停：当前这次调用跑完就停，点「继续」接着来。");
+    },
+    [patch, say],
+  );
+
+  const resume = useCallback(
+    (gid: string) => {
+      const g = groupsRef.current.find((x) => x.id === gid);
+      if (!g || g.session !== "paused") return;
+      const ctl = ctlRefs.current.get(gid);
+      if (ctl) ctl.paused = false;
+      patch(gid, () => ({ session: "running" }));
+      say(gid, "已继续。");
+    },
+    [patch, say],
+  );
+
+  const stop = useCallback((gid: string) => {
+    const g = groupsRef.current.find((x) => x.id === gid);
+    if (!g || (g.session !== "running" && g.session !== "paused")) return;
+    const ctl = ctlRefs.current.get(gid);
+    if (ctl) ctl.stopped = true;
+  }, []);
+
+  const saveSettings = useCallback((nextLimits: Limits, nextBypass: boolean) => {
+    setLimits(nextLimits);
+    setBypass(nextBypass);
+  }, []);
+
+  const title = active ? groupName(active) : "";
+
+  return {
+    clis,
+    groups,
+    active,
+    activeId,
+    activeTitle: title,
+    limits,
+    bypass,
+    detecting,
+    hydrated,
+    bootError,
+    joined,
+    leader,
+    missing,
+    detect,
+    select,
+    createGroup,
+    invite,
+    removeMember,
+    makeLeader,
+    renameGroup,
+    deleteGroup,
+    setDraft,
+    setGroupWorkspace,
+    chooseWorkspace,
+    send,
+    pause,
+    resume,
+    stop,
+    saveSettings,
+  };
+}
+
+export type GroupsApi = ReturnType<typeof useGroups>;

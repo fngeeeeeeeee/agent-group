@@ -1,26 +1,20 @@
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import { useThemeMode } from "../ui/ThemeRoot";
-import { IconFolder, IconMoon, IconRefresh, IconSettings, IconSun } from "../ui/icons";
+import { IconMoon, IconRefresh, IconSettings, IconSun } from "../ui/icons";
 
 type Props = {
-  workspace: string;
   detecting: boolean;
   calls: number;
   maxCalls: number;
-  locked: boolean;
-  onPickWorkspace: () => void;
   onDetect: () => void;
   onSettings: () => void;
 };
 
 export default function TopBar({
-  workspace,
   detecting,
   calls,
   maxCalls,
-  locked,
-  onPickWorkspace,
   onDetect,
   onSettings,
 }: Props) {
@@ -41,16 +35,6 @@ export default function TopBar({
         />
         Agent 群聊
       </span>
-
-      <Button
-        label={workspace || "选择工作文件夹"}
-        variant="ghost"
-        size="sm"
-        icon={<IconFolder size={14} />}
-        isDisabled={locked}
-        onClick={onPickWorkspace}
-        tooltip={workspace ? "换个工作文件夹" : "所有 agent 都在这个文件夹里干活"}
-      />
 
       <span className="ag-topbar-spacer" />
 

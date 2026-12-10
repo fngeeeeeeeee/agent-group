@@ -27,13 +27,15 @@ export function runOnce(o: {
   kind: AgentKind;
   prompt: string;
   cwd: string;
+  bypass: boolean;
+  timeoutSecs: number;
 }): Promise<RunOnceResult> {
   return invoke<RunOnceResult>("run_once", {
     kind: o.kind,
     prompt: o.prompt,
     cwd: o.cwd,
-    bypass: false,
+    bypass: o.bypass,
     model: null,
-    timeoutSecs: 600,
+    timeoutSecs: o.timeoutSecs,
   });
 }

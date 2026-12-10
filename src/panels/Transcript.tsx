@@ -136,8 +136,8 @@ function Body({ text }: { text: string }) {
 
 function Blank({ ready }: { ready: Props["ready"] }) {
   const steps = [
-    { done: ready.workspace, text: "选一个工作文件夹，所有 agent 都在里面干活" },
-    { done: ready.members > 0, text: "把要进群的成员拉进左侧名册" },
+    { done: ready.workspace, text: "给这个群选一个工作文件夹，所有 agent 都在里面干活" },
+    { done: ready.members > 0, text: "点群名右边的「成员」，把 agent 拉进这个群" },
     { done: ready.leader, text: "指定一位 Leader，由它决定谁先动手" },
     { done: false, text: "在下面说一句目标，群聊就开始运转" },
   ];

@@ -1,111 +1,146 @@
 import { useState } from "react";
+import { IS_TAURI } from "./api";
 import BoardPanel from "./panels/BoardPanel";
 import Composer from "./panels/Composer";
-import Roster from "./panels/Roster";
+import CreateGroupDialog from "./panels/CreateGroupDialog";
+import GroupHeader from "./panels/GroupHeader";
+import GroupList from "./panels/GroupList";
+import MemberPanel from "./panels/MemberPanel";
+import NoGroups from "./panels/NoGroups";
 import RunDock from "./panels/RunDock";
 import SessionBar from "./panels/SessionBar";
 import SettingsDialog from "./panels/SettingsDialog";
 import TopBar from "./panels/TopBar";
 import Transcript from "./panels/Transcript";
-import { IS_TAURI } from "./api";
-import Shell from "./ui/Shell";
 import { KINDS } from "./types";
-import { useGroup } from "./useGroup";
+import Shell from "./ui/Shell";
+import { useGroups } from "./useGroups";
 
 export default function App() {
-  const g = useGroup();
-  const [draft, setDraft] = useState("");
+  const g = useGroups();
+  const [creating, setCreating] = useState(false);
+  const [members, setMembers] = useState(false);
   const [settings, setSettings] = useState(false);
 
-  const running = KINDS.find((k) => g.runtime[k] === "running") ?? null;
-  const active = g.session === "running" || g.session === "paused";
-
-  function send() {
-    const text = draft.trim();
-    if (!text) return;
-    setDraft("");
-    void g.send(text);
-  }
+  const a = g.active;
+  const running = a ? (KINDS.find((k) => a.runtime[k] === "running") ?? null) : null;
 
   return (
     <>
       <Shell
         top={
           <TopBar
-            workspace={g.workspace}
             detecting={g.detecting}
-            calls={g.usage.calls}
+            calls={a?.usage.calls ?? 0}
             maxCalls={g.limits.max_calls}
-            locked={active}
-            onPickWorkspace={g.chooseWorkspace}
-            onDetect={g.detect}
+            onDetect={() => void g.detect()}
             onSettings={() => setSettings(true)}
           />
         }
         left={
-          <>
-            <div className="ag-col-head">
-              <ColTitle text="成员" />
-              <Count text={String(g.joined.length)} />
-            </div>
-            <Roster
-              clis={g.clis}
-              members={g.members}
-              runtime={g.runtime}
-              onToggle={g.toggle}
-              onLeader={g.makeLeader}
-            />
-          </>
+          <GroupList
+            groups={g.groups}
+            activeId={g.activeId}
+            onSelect={g.select}
+            onCreate={() => setCreating(true)}
+          />
         }
         main={
-          <>
-            <Transcript
-              messages={g.messages}
-              session={g.session}
-              running={running}
-              ready={{
-                workspace: Boolean(g.workspace),
-                members: g.joined.length,
-                leader: Boolean(g.leader),
-              }}
-            />
-            <div className="ag-dock">
-              <SessionBar
-                session={g.session}
-                turn={g.turn}
-                missing={g.missing}
-                canControl={!IS_TAURI}
-                onPause={g.pause}
-                onResume={g.resume}
-                onStop={g.stop}
+          a ? (
+            <>
+              <GroupHeader
+                key={a.id}
+                group={a}
+                title={g.activeTitle}
+                memberCount={g.joined.length}
+                leader={g.leader}
+                onPickWorkspace={() => void g.chooseWorkspace(a.id)}
+                onOpenMembers={() => setMembers(true)}
+                onRename={(name) => g.renameGroup(a.id, name)}
+                onDelete={() => g.deleteGroup(a.id)}
               />
-              <Composer
-                value={draft}
-                target={g.leader}
-                session={g.session}
-                busy={g.busy}
-                onChange={setDraft}
-                onSend={send}
+              <Transcript
+                messages={a.messages}
+                session={a.session}
+                running={running}
+                ready={{
+                  workspace: Boolean(a.workspace),
+                  members: g.joined.length,
+                  leader: Boolean(g.leader),
+                }}
               />
-            </div>
-          </>
+              <div className="ag-dock">
+                <SessionBar
+                  session={a.session}
+                  turn={a.turn}
+                  missing={g.missing}
+                  canControl={!IS_TAURI}
+                  onPause={() => g.pause(a.id)}
+                  onResume={() => g.resume(a.id)}
+                  onStop={() => g.stop(a.id)}
+                />
+                <Composer
+                  value={a.draft}
+                  target={g.leader}
+                  session={a.session}
+                  busy={IS_TAURI && a.session === "running"}
+                  onChange={(text) => g.setDraft(a.id, text)}
+                  onSend={() => void g.send(a.id, a.draft)}
+                />
+              </div>
+            </>
+          ) : (
+            <NoGroups onCreate={() => setCreating(true)} error={g.bootError} />
+          )
         }
         right={
           <>
             <div className="ag-col-head">
               <ColTitle text="任务板" />
-              <Count text=".group/任务板.md" />
+              {a && <Count text=".group/任务板.md" />}
             </div>
-            <BoardPanel
-              board={g.board}
-              usage={g.usage}
-              limits={g.limits}
-              onAdjust={() => setSettings(true)}
-            />
+            {a ? (
+              <BoardPanel
+                board={a.board}
+                usage={a.usage}
+                limits={g.limits}
+                onAdjust={() => setSettings(true)}
+              />
+            ) : (
+              <div className="ag-col-body">
+                <p className="ag-panel-hint" style={{ padding: "var(--spacing-3)" }}>
+                  建群之后，这里会显示当前群的目标、进度和限额。
+                </p>
+              </div>
+            )}
           </>
         }
-        dock={<RunDock messages={g.messages} />}
+        dock={<RunDock messages={a?.messages ?? []} />}
       />
+
+      {creating && (
+        <CreateGroupDialog
+          clis={g.clis}
+          onClose={() => setCreating(false)}
+          onCreate={(input) => {
+            g.createGroup(input);
+            setCreating(false);
+          }}
+        />
+      )}
+
+      {members && a && (
+        <MemberPanel
+          title={g.activeTitle}
+          clis={g.clis}
+          members={a.members}
+          runtime={a.runtime}
+          onInvite={(kinds) => g.invite(a.id, kinds)}
+          onRemove={(kind) => g.removeMember(a.id, kind)}
+          onLeader={(kind) => g.makeLeader(a.id, kind)}
+          onClose={() => setMembers(false)}
+        />
+      )}
 
       {settings && (
         <SettingsDialog

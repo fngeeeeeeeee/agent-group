@@ -1,4 +1,5 @@
-import type { ChatMessage, CliStatus, TaskBoard, TurnInfo, Usage } from "./types";
+import { EMPTY_BOARD, EMPTY_USAGE, initialMembers } from "./types";
+import type { ChatMessage, CliStatus, Group, TaskBoard, TurnInfo, Usage } from "./types";
 
 // 只在浏览器预览界面时使用（真正跑在 Tauri 里时不会走到这里）
 export const MOCK_CLIS: CliStatus[] = [
@@ -126,3 +127,91 @@ export const MOCK_TURN: TurnInfo = {
   call: 5,
   reason: "done",
 };
+
+function group(over: Partial<Group> & { id: string; name: string; workspace: string }): Group {
+  const now = Date.now();
+  return {
+    members: initialMembers(),
+    draft: "",
+    messages: [],
+    session: "idle",
+    usage: { ...EMPTY_USAGE },
+    board: { ...EMPTY_BOARD, todo: [], doing: [], done: [], blocked: [] },
+    turn: null,
+    runtime: { claude: "idle", codex: "idle", agy: "idle", dsh: "idle" },
+    createdAt: now,
+    updatedAt: now,
+    ...over,
+  };
+}
+
+const membersA = initialMembers();
+membersA.claude = { joined: true, role: "leader" };
+membersA.codex = { joined: true, role: "member" };
+membersA.agy = { joined: true, role: "member" };
+
+const membersB = initialMembers();
+membersB.codex = { joined: true, role: "leader" };
+membersB.agy = { joined: true, role: "member" };
+
+// 两个群，成员和文件夹都不同，用来演示互不串台
+export const MOCK_GROUPS: Group[] = [
+  group({
+    id: "demo-1",
+    name: "",
+    workspace: "D:\\work\\todo-cli",
+    members: membersA,
+    messages: MOCK_MESSAGES,
+    session: "done",
+    usage: MOCK_USAGE,
+    board: MOCK_BOARD,
+    turn: MOCK_TURN,
+    updatedAt: now - 1000 * 45,
+  }),
+  group({
+    id: "demo-2",
+    name: "修 bug 小分队",
+    workspace: "D:\\work\\design-review",
+    members: membersB,
+    messages: [
+      {
+        id: "b1",
+        ts: now - 1000 * 60 * 60 * 26,
+        kind: "system",
+        from: "系统",
+        text: "会话已开始 · Leader：Codex · 成员：Antigravity",
+      },
+      {
+        id: "b2",
+        ts: now - 1000 * 60 * 60 * 26 + 3000,
+        kind: "agent",
+        from: "Codex",
+        agent: "codex",
+        role: "leader",
+        text: "@Antigravity 首页在 1440 宽下右栏会挤掉图表，先量一下是哪一层没收缩。",
+        meta: "6.1s · 退出码 0",
+      },
+      {
+        id: "b3",
+        ts: now - 1000 * 60 * 60 * 26 + 9000,
+        kind: "agent",
+        from: "Antigravity",
+        agent: "agy",
+        role: "member",
+        text: "@Codex 是 grid 里那列写死了 320px，改成 minmax(0, 1fr) 就不挤了。",
+        meta: "18.4s · 退出码 0",
+      },
+    ],
+    session: "done",
+    usage: { rounds: 1, calls: 2, elapsedSec: 24 },
+    board: {
+      goal: "修掉首页在窄屏下的布局挤压",
+      todo: [],
+      doing: [],
+      done: ["定位到写死的列宽", "改成 minmax(0, 1fr)"],
+      blocked: [],
+    },
+    turn: { from: "agy", to: "codex", round: 1, call: 2, reason: "mention" },
+    updatedAt: now - 1000 * 60 * 60 * 26,
+  }),
+];

@@ -90,11 +90,35 @@ export type MemberConfig = {
   cli_path?: string | null;
 };
 
-export type Config = {
+export type GroupConfig = {
+  id: string;
+  name: string;
   workspace: string | null;
   members: MemberConfig[];
+};
+
+export type Config = {
+  groups: GroupConfig[];
+  active_group_id: string | null;
   limits: Limits;
   bypass_permissions: boolean;
+};
+
+// 消息、会话、任务板、草稿只在内存里，重启后清空（会话恢复是后续阶段）
+export type Group = {
+  id: string;
+  name: string;
+  workspace: string;
+  members: Record<AgentKind, MemberState>;
+  draft: string;
+  messages: ChatMessage[];
+  session: SessionState;
+  usage: Usage;
+  board: TaskBoard;
+  turn: TurnInfo | null;
+  runtime: Record<AgentKind, AgentRuntime>;
+  createdAt: number;
+  updatedAt: number;
 };
 
 export type RunOnceResult = {
@@ -112,4 +136,17 @@ export function initialMembers(): Record<AgentKind, MemberState> {
     agy: { joined: false, role: "member" },
     dsh: { joined: false, role: "member" },
   };
+}
+
+// 没起名字的群按成员名拼一个，像「Claude、Codex 和 Antigravity」
+export function suggestName(kinds: AgentKind[]): string {
+  const names = kinds.map((k) => AGENTS[k].name);
+  if (names.length === 0) return "新群聊";
+  if (names.length === 1) return names[0];
+  return `${names.slice(0, -1).join("、")} 和 ${names[names.length - 1]}`;
+}
+
+export function groupName(g: Group): string {
+  if (g.name.trim()) return g.name;
+  return suggestName(KINDS.filter((k) => g.members[k].joined));
 }
