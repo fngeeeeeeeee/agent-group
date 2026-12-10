@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 pub const GROUP_DIR: &str = ".group";
 pub const CHAT_MD: &str = "chat.md";
+pub const ARCHIVE_MARKER: &str = "<!-- agent-group:history-v1 -->";
 pub const TASKBOARD_MD: &str = "任务板.md";
 pub const SESSION_JSON: &str = "session.json";
 pub const RUNS_DIR: &str = "runs";
@@ -78,14 +79,30 @@ impl Workspace {
         fs::write(self.taskboard_path(), body)
     }
 
-    /// 追加一条群聊消息，返回追加后的完整文本（用于界面同步）。
+    /// 新版会话之后的消息由结构化存档恢复，旧版 Markdown 只读到此标记。
+    pub fn append_task(&self, task: &str) -> io::Result<()> {
+        self.append_entry("你", task, Some(ARCHIVE_MARKER))
+    }
+
+    /// 追加一条供群成员读取的消息。
     pub fn append_message(&self, author: &str, text: &str) -> io::Result<()> {
+        self.append_entry(author, text, None)
+    }
+
+    fn append_entry(&self, author: &str, text: &str, marker: Option<&str>) -> io::Result<()> {
         let stamp = chrono::Local::now().format("%H:%M:%S");
         let mut file = fs::OpenOptions::new()
             .create(true)
             .append(true)
             .open(self.chat_path())?;
-        write!(file, "\n## {stamp} {author}\n\n{}\n", text.trim_end())
+        let mut entry = String::new();
+        if let Some(marker) = marker {
+            entry.push_str("\n");
+            entry.push_str(marker);
+            entry.push('\n');
+        }
+        entry.push_str(&format!("\n## {stamp} {author}\n\n{}\n", text.trim_end()));
+        file.write_all(entry.as_bytes())
     }
 
     pub fn read_taskboard(&self) -> io::Result<Option<String>> {

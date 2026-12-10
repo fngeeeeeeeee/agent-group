@@ -40,8 +40,7 @@ export default function Transcript({ messages, session, running, ready }: Props)
           );
         }
 
-        const isUser = m.kind === "user";
-        const color = isUser ? "var(--color-text-secondary)" : AGENTS[m.agent ?? "claude"].color;
+        const color = m.agent ? AGENTS[m.agent].color : "var(--color-text-secondary)";
 
         return (
           <article

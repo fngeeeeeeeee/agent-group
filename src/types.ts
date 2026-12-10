@@ -39,7 +39,14 @@ export type ChatMessage = {
   error?: boolean;
 };
 
-export type SessionState = "idle" | "running" | "paused" | "done" | "stopped" | "error";
+export type SessionState =
+  | "idle"
+  | "running"
+  | "paused"
+  | "done"
+  | "stopped"
+  | "error"
+  | "interrupted";
 
 export type AgentRuntime = "idle" | "running" | "error" | "done";
 
@@ -109,7 +116,7 @@ export type Config = {
   bypass_permissions: boolean;
 };
 
-// 消息、会话、任务板、草稿只在内存里，重启后清空（会话恢复是后续阶段）
+// 桌面版从会话存档恢复消息和会话状态，从工作区读取任务板。
 export type Group = {
   id: string;
   name: string;
@@ -132,6 +139,18 @@ export type RunOnceResult = {
   exit: number | null;
   timed_out: boolean;
   secs: number;
+};
+
+export type GroupHistory = {
+  state: SessionState;
+  messages: (Pick<ChatMessage, "kind" | "ts" | "from" | "text"> & {
+    agent_id: AgentKind | null;
+    role: Role | null;
+    meta: string | null;
+    error: boolean;
+  })[];
+  usage: { rounds: number; calls: number; elapsed_secs: number };
+  turn: TurnInfo | null;
 };
 
 // ---- 桌面模式：发给 Rust 编排器的会话描述 ----

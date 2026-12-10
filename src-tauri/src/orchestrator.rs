@@ -12,6 +12,7 @@ use tauri::{AppHandle, Emitter};
 
 use crate::agent::{self, AgentRequest};
 use crate::config::AgentKind;
+use crate::history::{Recorder, SessionState};
 use crate::mention::{self, RouteReason};
 use crate::process;
 use crate::prompt;
@@ -50,7 +51,7 @@ pub struct ChatStart {
 pub enum GroupEvent {
     State {
         group_id: String,
-        state: String,
+        state: SessionState,
     },
     Message {
         group_id: String,
@@ -147,10 +148,17 @@ pub fn start(app: AppHandle, sessions: Sessions, job: ChatStart) -> Result<(), S
     validate(&job)?;
     let handle = sessions.begin(&job.group_id)?;
     let gid = job.group_id.clone();
-    let registry = sessions.clone();
+    let ws = Workspace::new(&job.workspace);
+    let recorder = match Recorder::start(&gid, &ws, &job.task) {
+        Ok(recorder) => recorder,
+        Err(error) => {
+            sessions.end(&gid);
+            return Err(format!("无法保存会话：{error:#}"));
+        }
+    };
     tauri::async_runtime::spawn(async move {
-        run(Sink::App(app), job, handle).await;
-        registry.end(&gid);
+        run(Sink::App { app, recorder: Arc::new(Mutex::new(recorder)) }, job, handle).await;
+        sessions.end(&gid);
     });
     Ok(())
 }
@@ -180,7 +188,7 @@ fn validate(job: &ChatStart) -> Result<(), String> {
 /// 事件出口：桌面应用走 AppHandle，测试里收进内存向量。
 #[derive(Clone)]
 enum Sink {
-    App(AppHandle),
+    App { app: AppHandle, recorder: Arc<Mutex<Recorder>> },
     /// 测试里把事件收进内存，不构造 AppHandle
     #[cfg_attr(not(test), allow(dead_code))]
     Test(Arc<Mutex<Vec<GroupEvent>>>),
@@ -189,7 +197,12 @@ enum Sink {
 impl Sink {
     fn emit(&self, ev: GroupEvent) {
         match self {
-            Sink::App(app) => {
+            Sink::App { app, recorder } => {
+                if let Ok(mut recorder) = recorder.lock() {
+                    if let Some(text) = recorder.record(&ev) {
+                        let _ = app.emit(EVENT_NAME, system_message(recorder.group_id(), text, true));
+                    }
+                }
                 let _ = app.emit(EVENT_NAME, ev);
             }
             Sink::Test(items) => {
@@ -206,21 +219,25 @@ fn emit(sink: &Sink, ev: GroupEvent) {
 }
 
 fn say(sink: &Sink, gid: &str, text: impl Into<String>, error: bool) {
-    sink.emit(GroupEvent::Message {
+    sink.emit(system_message(gid, text.into(), error));
+}
+
+fn system_message(gid: &str, text: String, error: bool) -> GroupEvent {
+    GroupEvent::Message {
         group_id: gid.to_string(),
         from: "系统".into(),
         agent: None,
         role: None,
-        text: text.into(),
+        text,
         meta: None,
         error,
-    });
+    }
 }
 
-fn set_state(sink: &Sink, gid: &str, state: &str) {
+fn set_state(sink: &Sink, gid: &str, state: SessionState) {
     sink.emit(GroupEvent::State {
         group_id: gid.to_string(),
-        state: state.to_string(),
+        state,
     });
 }
 
@@ -244,10 +261,10 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle) {
 
     if let Err(e) = ws.ensure_layout(&job.task) {
         say(&sink, &gid, format!("无法准备工作区 .group 目录：{e}"), true);
-        set_state(&sink, &gid, "error");
+        set_state(&sink, &gid, SessionState::Error);
         return;
     }
-    if let Err(e) = ws.append_message("你", &job.task) {
+    if let Err(e) = ws.append_task(&job.task) {
         say(&sink, &gid, format!("写入群聊记录失败：{e}"), true);
     }
 
@@ -277,18 +294,18 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle) {
     let mut last_board: Option<crate::board::TaskBoard> = None;
 
     emit_board(&sink, &gid, &ws, &mut last_board);
-    set_state(&sink, &gid, "running");
+    set_state(&sink, &gid, SessionState::Running);
 
     loop {
         // 暂停只在两次调用之间生效：当前这次调用跑完再停
         if handle.paused.load(Ordering::Relaxed) {
             if !pause_announced {
                 pause_announced = true;
-                set_state(&sink, &gid, "paused");
+                set_state(&sink, &gid, SessionState::Paused);
             }
             if handle.cancel.load(Ordering::Relaxed) {
                 say(&sink, &gid, "会话已终止，已经写进工作区的文件都保留着。", false);
-                set_state(&sink, &gid, "stopped");
+                set_state(&sink, &gid, SessionState::Stopped);
                 return;
             }
             tokio::time::sleep(Duration::from_millis(200)).await;
@@ -296,11 +313,11 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle) {
         }
         if pause_announced {
             pause_announced = false;
-            set_state(&sink, &gid, "running");
+            set_state(&sink, &gid, SessionState::Running);
         }
         if handle.cancel.load(Ordering::Relaxed) {
             say(&sink, &gid, "会话已终止，已经写进工作区的文件都保留着。", false);
-            set_state(&sink, &gid, "stopped");
+            set_state(&sink, &gid, SessionState::Stopped);
             return;
         }
         if calls >= job.max_calls {
@@ -310,7 +327,7 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle) {
                 format!("已达到调用上限 {} 次，会话停在这里；可以再发一句接着推进。", job.max_calls),
                 false,
             );
-            set_state(&sink, &gid, "stopped");
+            set_state(&sink, &gid, SessionState::Stopped);
             return;
         }
         if t0.elapsed() >= Duration::from_secs(job.max_duration_secs) {
@@ -320,7 +337,7 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle) {
                 format!("已达到时长上限 {} 秒，会话停在这里。", job.max_duration_secs),
                 false,
             );
-            set_state(&sink, &gid, "stopped");
+            set_state(&sink, &gid, SessionState::Stopped);
             return;
         }
 
@@ -333,7 +350,7 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle) {
                     format!("已达到轮次上限 {} 轮，会话停在这里。", job.max_rounds),
                     false,
                 );
-                set_state(&sink, &gid, "stopped");
+                set_state(&sink, &gid, SessionState::Stopped);
                 return;
             }
             rounds += 1;
@@ -341,7 +358,7 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle) {
 
         let Some(spec) = by_name.get(current.as_str()).copied() else {
             say(&sink, &gid, format!("找不到成员「{current}」的配置，会话中止。"), true);
-            set_state(&sink, &gid, "error");
+            set_state(&sink, &gid, SessionState::Error);
             return;
         };
         let kind = spec.cli;
@@ -381,7 +398,7 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle) {
             Ok(a) => a,
             Err(e) => {
                 say(&sink, &gid, format!("{current} 不可用：{e}"), true);
-                set_state(&sink, &gid, "error");
+                set_state(&sink, &gid, SessionState::Error);
                 return;
             }
         };
@@ -389,13 +406,13 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle) {
             Ok(c) => c,
             Err(e) => {
                 say(&sink, &gid, format!("{current} 的命令拼装失败：{e}"), true);
-                set_state(&sink, &gid, "error");
+                set_state(&sink, &gid, SessionState::Error);
                 return;
             }
         };
         if let Err(e) = std::fs::create_dir_all(ws.runs_dir()) {
             say(&sink, &gid, format!("无法创建运行日志目录：{e}"), true);
-            set_state(&sink, &gid, "error");
+            set_state(&sink, &gid, SessionState::Error);
             return;
         }
         let log = ws.new_run_log(&current);
@@ -427,7 +444,7 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle) {
                     format!("{current} 运行失败：{e}\n\n日志：{}", log.display()),
                     true,
                 );
-                set_state(&sink, &gid, "error");
+                set_state(&sink, &gid, SessionState::Error);
                 return;
             }
         };
@@ -445,7 +462,7 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle) {
 
         if out.cancelled {
             say(&sink, &gid, "会话已终止，已经写进工作区的文件都保留着。", false);
-            set_state(&sink, &gid, "stopped");
+            set_state(&sink, &gid, SessionState::Stopped);
             return;
         }
         if out.timed_out {
@@ -455,7 +472,7 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle) {
                 format!("{current} 这次调用超过 {} 秒，已终止进程树。", job.per_call_timeout_secs),
                 true,
             );
-            set_state(&sink, &gid, "error");
+            set_state(&sink, &gid, SessionState::Error);
             return;
         }
 
@@ -468,7 +485,7 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle) {
                     format!("{current} 的输出读不出来：{e}\n\n日志：{}", log.display()),
                     true,
                 );
-                set_state(&sink, &gid, "error");
+                set_state(&sink, &gid, SessionState::Error);
                 return;
             }
         };
@@ -513,7 +530,7 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle) {
                     reason: "done",
                 },
             );
-            set_state(&sink, &gid, "done");
+            set_state(&sink, &gid, SessionState::Done);
             return;
         };
 
@@ -642,14 +659,14 @@ mod tests {
     fn events_of(sink: &Sink) -> Vec<GroupEvent> {
         match sink {
             Sink::Test(items) => items.lock().unwrap().clone(),
-            Sink::App(_) => Vec::new(),
+            Sink::App { .. } => Vec::new(),
         }
     }
 
-    fn states_of(evs: &[GroupEvent]) -> Vec<&str> {
+    fn states_of(evs: &[GroupEvent]) -> Vec<SessionState> {
         evs.iter()
             .filter_map(|e| match e {
-                GroupEvent::State { state, .. } => Some(state.as_str()),
+                GroupEvent::State { state, .. } => Some(*state),
                 _ => None,
             })
             .collect()
@@ -733,7 +750,7 @@ mod tests {
             .collect();
         assert_eq!(reasons, vec!["mention"; 4]);
 
-        assert_eq!(states_of(&evs).last(), Some(&"stopped"));
+        assert_eq!(states_of(&evs).last(), Some(&SessionState::Stopped));
         assert!(evs.iter().any(|e| matches!(
             e,
             GroupEvent::Message { text, .. } if text.contains("轮次上限 2 轮")
@@ -773,7 +790,7 @@ mod tests {
             })
             .last();
         assert_eq!(last_calls, Some(1));
-        assert_eq!(states_of(&evs).last(), Some(&"stopped"));
+        assert_eq!(states_of(&evs).last(), Some(&SessionState::Stopped));
     }
 
     #[test]
@@ -824,7 +841,7 @@ mod tests {
         run(sink.clone(), j, handle(true, true)).await;
 
         let evs = events_of(&sink);
-        assert_eq!(states_of(&evs), vec!["running", "paused", "stopped"]);
+        assert_eq!(states_of(&evs), vec![SessionState::Running, SessionState::Paused, SessionState::Stopped]);
         let boards = boards_of(&evs);
         assert_eq!(boards.len(), 1, "开局先推一次任务板");
         assert_eq!(boards[0].goal, "做点事");

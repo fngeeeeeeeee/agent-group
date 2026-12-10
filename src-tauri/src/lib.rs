@@ -8,6 +8,7 @@ pub mod agent;
 pub mod board;
 pub mod commands;
 pub mod config;
+mod history;
 pub mod mention;
 pub mod orchestrator;
 pub mod process;
@@ -79,6 +80,7 @@ pub fn run() {
             commands::save_config,
             commands::open_workspace,
             commands::read_board,
+            commands::load_group_history,
             commands::start_chat,
             commands::pause_chat,
             commands::resume_chat,

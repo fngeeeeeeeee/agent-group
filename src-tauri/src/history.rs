@@ -1,0 +1,373 @@
+//! 每个群单独保存桌面会话。工作区的 Markdown 仍供 agent 阅读。
+
+use std::fmt::Write as _;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, BufWriter, Write as _};
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, bail};
+use chrono::{Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
+use serde::{Deserialize, Serialize};
+
+use crate::config::{self, AgentKind};
+use crate::orchestrator::GroupEvent;
+use crate::workspace::{ARCHIVE_MARKER, Workspace};
+
+const VERSION: u32 = 1;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionState {
+    #[default]
+    Idle,
+    Running,
+    Paused,
+    Done,
+    Stopped,
+    Error,
+    Interrupted,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum MessageKind {
+    User,
+    Agent,
+    System,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Message {
+    kind: MessageKind,
+    ts: i64,
+    from: String,
+    agent_id: Option<AgentKind>,
+    role: Option<String>,
+    text: String,
+    meta: Option<String>,
+    error: bool,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Usage {
+    rounds: u32,
+    calls: u32,
+    elapsed_secs: u64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Turn {
+    from: AgentKind,
+    to: Option<AgentKind>,
+    round: u32,
+    call: u32,
+    reason: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct History {
+    version: u32,
+    group_id: String,
+    state: SessionState,
+    messages: Vec<Message>,
+    usage: Usage,
+    turn: Option<Turn>,
+}
+
+impl History {
+    fn empty(group_id: &str) -> Self {
+        Self {
+            version: VERSION,
+            group_id: group_id.into(),
+            state: SessionState::Idle,
+            messages: Vec::new(),
+            usage: Usage::default(),
+            turn: None,
+        }
+    }
+}
+
+fn archive_dir() -> PathBuf {
+    config::config_path().with_file_name("sessions")
+}
+
+fn archive_path(dir: &Path, group_id: &str) -> PathBuf {
+    // 编码为单个文件名，避免 Windows 路径和大小写别名。
+    let mut name = String::from("group-");
+    for byte in group_id.bytes() {
+        let _ = write!(name, "{byte:02x}");
+    }
+    dir.join(name + ".json")
+}
+
+fn read(path: &Path, group_id: &str) -> Result<Option<History>> {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e).with_context(|| format!("无法读取会话存档 {}", path.display())),
+    };
+    let history: History = serde_json::from_slice(&bytes)
+        .with_context(|| format!("无法解析会话存档 {}", path.display()))?;
+    if history.version != VERSION || history.group_id != group_id {
+        bail!("会话存档的版本或群 ID 不匹配：{}", path.display());
+    }
+    Ok(Some(history))
+}
+
+pub fn load(group_id: &str, workspace: &str) -> Result<History> {
+    let mut history = match read(&archive_path(&archive_dir(), group_id), group_id)? {
+        Some(history) => history,
+        None => {
+            let mut history = History::empty(group_id);
+            if !workspace.is_empty() {
+                history.messages = read_legacy(&Workspace::new(workspace))?;
+            }
+            history
+        }
+    };
+    if matches!(history.state, SessionState::Running | SessionState::Paused) {
+        history.state = SessionState::Interrupted;
+    }
+    Ok(history)
+}
+
+pub struct Recorder {
+    path: PathBuf,
+    history: History,
+    _lock: File,
+    warned: bool,
+}
+
+impl Recorder {
+    pub fn start(group_id: &str, workspace: &Workspace, task: &str) -> Result<Self> {
+        Self::start_in(&archive_dir(), group_id, workspace, task)
+    }
+
+    fn start_in(dir: &Path, group_id: &str, workspace: &Workspace, task: &str) -> Result<Self> {
+        fs::create_dir_all(dir).context("无法创建会话存档目录")?;
+        let path = archive_path(dir, group_id);
+        let lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path.with_extension("lock"))
+            .context("无法打开会话存档锁")?;
+        lock.try_lock()
+            .context("无法锁定会话存档，可能有另一个窗口正在运行这个群")?;
+
+        let mut history = match read(&path, group_id)? {
+            Some(history) => history,
+            None => {
+                let mut history = History::empty(group_id);
+                history.messages = read_legacy(workspace)?;
+                history
+            }
+        };
+        history.state = SessionState::Running;
+        history.usage = Usage::default();
+        history.turn = None;
+        history.messages.push(Message {
+            kind: MessageKind::User,
+            ts: Local::now().timestamp_millis(),
+            from: "你".into(),
+            agent_id: None,
+            role: None,
+            text: task.into(),
+            meta: None,
+            error: false,
+        });
+        let recorder = Self {
+            path,
+            history,
+            _lock: lock,
+            warned: false,
+        };
+        recorder.save()?;
+        Ok(recorder)
+    }
+
+    pub fn record(&mut self, event: &GroupEvent) -> Option<String> {
+        match event {
+            GroupEvent::State { state, .. } => self.history.state = *state,
+            GroupEvent::Message {
+                from,
+                agent,
+                role,
+                text,
+                meta,
+                error,
+                ..
+            } => {
+                self.history.messages.push(Message {
+                    kind: if agent.is_some() {
+                        MessageKind::Agent
+                    } else {
+                        MessageKind::System
+                    },
+                    ts: Local::now().timestamp_millis(),
+                    from: from.clone(),
+                    agent_id: *agent,
+                    role: role.map(str::to_owned),
+                    text: text.clone(),
+                    meta: meta.clone(),
+                    error: *error,
+                });
+            }
+            GroupEvent::Usage {
+                rounds,
+                calls,
+                elapsed_secs,
+                ..
+            } => {
+                self.history.usage = Usage {
+                    rounds: *rounds,
+                    calls: *calls,
+                    elapsed_secs: *elapsed_secs,
+                };
+            }
+            GroupEvent::Turn {
+                from,
+                to,
+                round,
+                call,
+                reason,
+                ..
+            } => {
+                self.history.turn = Some(Turn {
+                    from: *from,
+                    to: *to,
+                    round: *round,
+                    call: *call,
+                    reason: (*reason).into(),
+                });
+            }
+            GroupEvent::Agent { .. } | GroupEvent::Board { .. } => return None,
+        }
+        if let Err(e) = self.save() {
+            if !self.warned {
+                self.warned = true;
+                return Some(format!("会话存档写入失败，重启后可能缺少最新进度：{e:#}"));
+            }
+        }
+        None
+    }
+
+    pub fn group_id(&self) -> &str {
+        &self.history.group_id
+    }
+
+    fn save(&self) -> Result<()> {
+        let tmp = self.path.with_extension("tmp");
+        let mut file = BufWriter::new(File::create(&tmp).context("无法创建会话临时存档")?);
+        serde_json::to_writer(&mut file, &self.history).context("无法写入会话临时存档")?;
+        file.flush().context("无法刷新会话临时存档")?;
+        drop(file);
+        fs::rename(tmp, &self.path).context("无法替换会话存档")?;
+        Ok(())
+    }
+}
+
+fn read_legacy(workspace: &Workspace) -> Result<Vec<Message>> {
+    match fs::read_to_string(workspace.chat_path()) {
+        Ok(md) => Ok(parse_legacy(&md)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e).context("无法读取旧版群聊记录 chat.md"),
+    }
+}
+
+fn parse_legacy(md: &str) -> Vec<Message> {
+    let mut messages = Vec::<Message>::new();
+    let mut date = md
+        .lines()
+        .nth(1)
+        .and_then(|line| line.strip_prefix("- session: "))
+        .and_then(|line| line.split_once(" | task: "))
+        .and_then(|(stamp, _)| NaiveDateTime::parse_from_str(stamp, "%Y-%m-%dT%H:%M:%S").ok())
+        .map(|stamp| stamp.date())
+        .unwrap_or_else(|| NaiveDate::from_ymd_opt(1970, 1, 1).unwrap());
+    let mut previous_time = None;
+    for line in md.lines().take_while(|line| *line != ARCHIVE_MARKER) {
+        let header = line.strip_prefix("## ").and_then(|line| {
+            let (stamp, author) = line.split_once(' ')?;
+            let time = NaiveTime::parse_from_str(stamp, "%H:%M:%S").ok()?;
+            (!author.is_empty()).then_some((time, author))
+        });
+        if let Some((time, author)) = header {
+            if previous_time.is_some_and(|previous| time < previous) {
+                date = date.succ_opt().unwrap_or(date);
+            }
+            previous_time = Some(time);
+            let ts = Local
+                .from_local_datetime(&date.and_time(time))
+                .earliest()
+                .map(|time| time.timestamp_millis())
+                .unwrap_or_else(|| date.and_time(time).and_utc().timestamp_millis());
+            let (kind, agent_id) = match author {
+                "你" | "用户" => (MessageKind::User, None),
+                "系统" => (MessageKind::System, None),
+                name => {
+                    let agent_id = match name {
+                        "Claude" | "Claude Code" => Some(AgentKind::Claude),
+                        "Codex" => Some(AgentKind::Codex),
+                        "Antigravity" => Some(AgentKind::Agy),
+                        "DeepSeek" | "DeepSeek Harness" => Some(AgentKind::Dsh),
+                        _ => None,
+                    };
+                    (MessageKind::Agent, agent_id)
+                }
+            };
+            messages.push(Message {
+                kind,
+                ts,
+                from: author.into(),
+                agent_id,
+                role: None,
+                text: String::new(),
+                meta: None,
+                error: false,
+            });
+        } else if let Some(message) = messages.last_mut() {
+            message.text.push_str(line);
+            message.text.push('\n');
+        }
+    }
+    for message in &mut messages {
+        message.text = message.text.trim_matches('\n').to_owned();
+    }
+    messages
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_history_stops_before_the_first_archived_task() {
+        let md = format!(
+            "# 群聊记录\n- session: 2026-12-10T23:59:50 | task: 测试\n\
+             \n## 23:59:55 你\n\n旧目标\n\n## 00:00:03 Claude\n\n第一行\n## Markdown 标题\n\
+             \n{ARCHIVE_MARKER}\n\n## 00:00:07 Codex\n\n已另行存档\n"
+        );
+        let messages = parse_legacy(&md);
+        assert_eq!(messages.len(), 2);
+        assert!(matches!(messages[0].kind, MessageKind::User));
+        assert_eq!(messages[1].agent_id, Some(AgentKind::Claude));
+        assert_eq!(messages[1].text, "第一行\n## Markdown 标题");
+        assert_eq!(messages[1].ts - messages[0].ts, 8_000);
+    }
+
+    #[test]
+    fn agent_ids_match_existing_config_values() {
+        for (kind, id) in [
+            (AgentKind::Claude, "claude"),
+            (AgentKind::Codex, "codex"),
+            (AgentKind::Agy, "agy"),
+            (AgentKind::Dsh, "dsh"),
+        ] {
+            let value = serde_json::to_value(kind).unwrap();
+            assert_eq!(value, id);
+            assert_eq!(serde_json::from_value::<AgentKind>(value).unwrap(), kind);
+        }
+    }
+}

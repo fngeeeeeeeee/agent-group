@@ -124,7 +124,7 @@ export default function App() {
                   value={a.draft}
                   target={g.leader}
                   session={a.session}
-                  busy={IS_TAURI && a.session === "running"}
+                  busy={IS_TAURI && (a.session === "running" || a.session === "paused")}
                   onChange={(text) => g.setDraft(a.id, text)}
                   onSend={() => void g.send(a.id, a.draft)}
                 />

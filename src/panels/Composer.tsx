@@ -1,5 +1,6 @@
 import { Button } from "@astryxdesign/core/Button";
 import { TextArea } from "@astryxdesign/core/TextArea";
+import { IS_TAURI } from "../api";
 import { AGENTS } from "../types";
 import type { AgentKind, SessionState } from "../types";
 
@@ -19,6 +20,7 @@ const PLACEHOLDER: Record<SessionState, string> = {
   done: "任务结束了。说一句新的目标，可以再开一轮。",
   stopped: "已终止。说一句新的目标，可以再开一轮。",
   error: "上一次调用出错了，看看记录里的提示，再试一次。",
+  interrupted: "上次会话已中断。可以发送新的目标。",
 };
 
 export default function Composer({ value, target, session, busy, onChange, onSend }: Props) {
@@ -46,7 +48,7 @@ export default function Composer({ value, target, session, busy, onChange, onSen
         isLabelHidden
         rows={2}
         value={value}
-        placeholder={PLACEHOLDER[session]}
+        placeholder={IS_TAURI && session === "paused" ? "继续或终止当前会话后，可发送新的目标。" : PLACEHOLDER[session]}
         onChange={onChange}
         isDisabled={!target}
         onKeyDown={onKeyDown}

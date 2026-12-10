@@ -90,6 +90,44 @@ function groupFromConfig(gc: GroupConfig): Group {
   return emptyGroup({ id: gc.id, name: gc.name, workspace: gc.workspace ?? "", members });
 }
 
+async function restoreGroup(gc: GroupConfig): Promise<Group> {
+  const group = groupFromConfig(gc);
+  try {
+    const history = await api.loadGroupHistory(group.id, group.workspace);
+    const messages = history.messages.map(({ agent_id, role, meta, ...message }, index) => ({
+      ...message,
+      id: `history-${group.id}-${index}`,
+      agent: agent_id ?? undefined,
+      role: role ?? undefined,
+      meta: meta ?? undefined,
+    }));
+    return {
+      ...group,
+      messages,
+      session: history.state,
+      usage: {
+        rounds: history.usage.rounds,
+        calls: history.usage.calls,
+        elapsedSec: history.usage.elapsed_secs,
+      },
+      turn: history.turn,
+      updatedAt: messages[messages.length - 1]?.ts ?? group.updatedAt,
+    };
+  } catch (error) {
+    return {
+      ...group,
+      messages: [{
+        id: nextMsgId(),
+        ts: Date.now(),
+        kind: "system",
+        from: "系统",
+        error: true,
+        text: `读取聊天历史失败：${String(error)}`,
+      }],
+    };
+  }
+}
+
 // 浏览器预览时用演示数据；模块级常量保证 StrictMode 双渲染拿到同一批 id
 const SEED: Group[] = api.IS_TAURI ? [] : MOCK_GROUPS;
 
@@ -238,7 +276,7 @@ export function useGroups() {
         const cfg = await api.loadConfig();
         if (cfg.limits) setLimits({ ...DEFAULT_LIMITS, ...cfg.limits });
         setBypass(Boolean(cfg.bypass_permissions));
-        restored = (cfg.groups ?? []).map(groupFromConfig);
+        restored = await Promise.all((cfg.groups ?? []).map(restoreGroup));
         wanted = cfg.active_group_id;
       } catch (e) {
         // 配置读不出来就不写盘，免得把用户手上的文件盖掉
@@ -256,7 +294,7 @@ export function useGroups() {
     })();
   }, [detect, select, setGroups]);
 
-  // 只把"成员 / 文件夹 / 群名"这类结构落盘；聊天记录不写
+  // 群结构写入配置，桌面会话由 Rust 单独存档。
   const persistJson = useMemo(
     () =>
       JSON.stringify({
@@ -514,6 +552,7 @@ export function useGroups() {
       if (!text) return;
       const snap = groupsRef.current.find((g) => g.id === gid);
       if (!snap) return;
+      if (api.IS_TAURI && (snap.session === "running" || snap.session === "paused")) return;
 
       patch(gid, () => ({ draft: "" }));
       pushMsg(gid, { kind: "user", from: "你", text });
@@ -555,6 +594,7 @@ export function useGroups() {
       patch(gid, () => ({
         session: "running",
         turn: null,
+        usage: { ...EMPTY_USAGE },
         runtime: { ...idleRuntime(), [lead]: "running" },
       }));
       try {

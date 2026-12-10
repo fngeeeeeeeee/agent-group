@@ -7,6 +7,7 @@ import type {
   CliStatus,
   Config,
   GroupEvent,
+  GroupHistory,
   RunOnceResult,
   TaskBoard,
 } from "./types";
@@ -49,6 +50,10 @@ export function openWorkspace(path: string): Promise<void> {
 
 export function readBoard(workspace: string): Promise<TaskBoard> {
   return invoke<TaskBoard>("read_board", { workspace });
+}
+
+export function loadGroupHistory(groupId: string, workspace: string): Promise<GroupHistory> {
+  return invoke<GroupHistory>("load_group_history", { groupId, workspace });
 }
 
 export function startChat(job: ChatStart): Promise<void> {

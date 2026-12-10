@@ -9,6 +9,7 @@ use tauri::{AppHandle, State};
 use crate::agent::{self, dsh, AgentRequest};
 use crate::board::{self, TaskBoard};
 use crate::config::{self, AgentKind, Config};
+use crate::history::{self, History};
 use crate::orchestrator::{self, ChatStart, Sessions};
 use crate::process;
 use crate::workspace::Workspace;
@@ -131,9 +132,15 @@ pub fn read_board(workspace: String) -> TaskBoard {
     }
 }
 
-/// 启动一次群聊会话：立刻返回，进度通过 `agent-group:event` 事件推给前端。
+/// 读取上次桌面会话和消息。
 #[tauri::command]
-pub fn start_chat(
+pub async fn load_group_history(group_id: String, workspace: String) -> Result<History, String> {
+    history::load(&group_id, &workspace).map_err(|e| format!("{e:#}"))
+}
+
+/// 启动一次群聊会话，进度通过 `agent-group:event` 推给前端。
+#[tauri::command]
+pub async fn start_chat(
     app: AppHandle,
     sessions: State<'_, Sessions>,
     job: ChatStart,

@@ -6,11 +6,14 @@ use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
 pub enum AgentKind {
+    #[serde(rename = "claude")]
     Claude,
+    #[serde(rename = "codex")]
     Codex,
+    #[serde(rename = "agy")]
     Agy,
+    #[serde(rename = "dsh")]
     Dsh,
 }
 

@@ -21,6 +21,7 @@ const LABEL: Record<SessionState, string> = {
   done: "已完成",
   stopped: "已终止",
   error: "出错",
+  interrupted: "已中断",
 };
 
 const VARIANT: Record<
@@ -33,6 +34,7 @@ const VARIANT: Record<
   done: "success",
   stopped: "neutral",
   error: "error",
+  interrupted: "warning",
 };
 
 export default function SessionBar({
@@ -50,7 +52,13 @@ export default function SessionBar({
     <div className="ag-sessionbar">
       <Badge variant={VARIANT[session]} label={LABEL[session]} />
 
-      {session === "running" || session === "paused" ? (
+      {session === "interrupted" ? (
+        <span style={{ fontSize: "var(--font-size-xs)", color: "var(--color-text-secondary)" }}>
+          {turn
+            ? `上次停在第 ${turn.round} 轮 · 第 ${turn.call} 次调用 · ${AGENTS[turn.from].name}${turn.to ? ` → ${AGENTS[turn.to].name}` : ""}`
+            : "上次在会话结束前退出了应用"}
+        </span>
+      ) : active ? (
         <span style={{ fontSize: "var(--font-size-xs)", color: "var(--color-text-secondary)" }}>
           {turn ? (
             <>
