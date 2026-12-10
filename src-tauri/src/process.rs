@@ -2,6 +2,8 @@
 
 use std::ffi::OsString;
 use std::io::Write;
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -340,6 +342,7 @@ fn kill_tree(pid: u32) {
         .args(["/T", "/F", "/PID", &pid.to_string()])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
+        .creation_flags(0x0800_0000)
         .status();
 }
 
@@ -353,6 +356,7 @@ pub fn which(exe: &str) -> Option<PathBuf> {
         .arg(exe)
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
+        .creation_flags(0x0800_0000)
         .output()
         .ok()?;
     if !out.status.success() {
@@ -458,6 +462,7 @@ fn reg_query(value: &str) -> Option<String> {
         ])
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
+        .creation_flags(0x0800_0000)
         .output()
         .ok()?;
     if !out.status.success() {
