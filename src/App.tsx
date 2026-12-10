@@ -1,15 +1,16 @@
 import { useState } from "react";
-import BoardPanel from "./components/BoardPanel";
-import Composer from "./components/Composer";
-import Roster from "./components/Roster";
-import SessionBar from "./components/SessionBar";
-import SettingsModal from "./components/SettingsModal";
-import TopBar from "./components/TopBar";
-import Transcript from "./components/Transcript";
+import BoardPanel from "./panels/BoardPanel";
+import Composer from "./panels/Composer";
+import Roster from "./panels/Roster";
+import RunDock from "./panels/RunDock";
+import SessionBar from "./panels/SessionBar";
+import SettingsDialog from "./panels/SettingsDialog";
+import TopBar from "./panels/TopBar";
+import Transcript from "./panels/Transcript";
 import { IS_TAURI } from "./api";
+import Shell from "./ui/Shell";
 import { KINDS } from "./types";
 import { useGroup } from "./useGroup";
-import "./App.css";
 
 export default function App() {
   const g = useGroup();
@@ -27,75 +28,121 @@ export default function App() {
   }
 
   return (
-    <div className="shell">
-      <TopBar
-        workspace={g.workspace}
-        detecting={g.detecting}
-        calls={g.usage.calls}
-        maxCalls={g.limits.max_calls}
-        locked={active}
-        onPickWorkspace={g.chooseWorkspace}
-        onDetect={g.detect}
-        onSettings={() => setSettings(true)}
+    <>
+      <Shell
+        top={
+          <TopBar
+            workspace={g.workspace}
+            detecting={g.detecting}
+            calls={g.usage.calls}
+            maxCalls={g.limits.max_calls}
+            locked={active}
+            onPickWorkspace={g.chooseWorkspace}
+            onDetect={g.detect}
+            onSettings={() => setSettings(true)}
+          />
+        }
+        left={
+          <>
+            <div className="ag-col-head">
+              <ColTitle text="成员" />
+              <Count text={String(g.joined.length)} />
+            </div>
+            <Roster
+              clis={g.clis}
+              members={g.members}
+              runtime={g.runtime}
+              onToggle={g.toggle}
+              onLeader={g.makeLeader}
+            />
+          </>
+        }
+        main={
+          <>
+            <Transcript
+              messages={g.messages}
+              session={g.session}
+              running={running}
+              ready={{
+                workspace: Boolean(g.workspace),
+                members: g.joined.length,
+                leader: Boolean(g.leader),
+              }}
+            />
+            <div className="ag-dock">
+              <SessionBar
+                session={g.session}
+                turn={g.turn}
+                missing={g.missing}
+                canControl={!IS_TAURI}
+                onPause={g.pause}
+                onResume={g.resume}
+                onStop={g.stop}
+              />
+              <Composer
+                value={draft}
+                target={g.leader}
+                session={g.session}
+                busy={g.busy}
+                onChange={setDraft}
+                onSend={send}
+              />
+            </div>
+          </>
+        }
+        right={
+          <>
+            <div className="ag-col-head">
+              <ColTitle text="任务板" />
+              <Count text=".group/任务板.md" />
+            </div>
+            <BoardPanel
+              board={g.board}
+              usage={g.usage}
+              limits={g.limits}
+              onAdjust={() => setSettings(true)}
+            />
+          </>
+        }
+        dock={<RunDock messages={g.messages} />}
       />
 
-      <div className="layout">
-        <Roster
-          clis={g.clis}
-          members={g.members}
-          runtime={g.runtime}
-          onToggle={g.toggle}
-          onLeader={g.makeLeader}
-        />
-
-        <main className="chat">
-          <Transcript
-            messages={g.messages}
-            session={g.session}
-            running={running}
-            ready={{
-              workspace: Boolean(g.workspace),
-              members: g.joined.length,
-              leader: Boolean(g.leader),
-            }}
-          />
-          <div className="dock">
-            <SessionBar
-              session={g.session}
-              turn={g.turn}
-              missing={g.missing}
-              canControl={!IS_TAURI}
-              onPause={g.pause}
-              onResume={g.resume}
-              onStop={g.stop}
-            />
-            <Composer
-              value={draft}
-              target={g.leader}
-              session={g.session}
-              busy={g.busy}
-              onChange={setDraft}
-              onSend={send}
-            />
-          </div>
-        </main>
-
-        <BoardPanel
-          board={g.board}
-          usage={g.usage}
-          limits={g.limits}
-          onAdjust={() => setSettings(true)}
-        />
-      </div>
-
       {settings && (
-        <SettingsModal
+        <SettingsDialog
           limits={g.limits}
           bypass={g.bypass}
           onSave={g.saveSettings}
           onClose={() => setSettings(false)}
         />
       )}
-    </div>
+    </>
+  );
+}
+
+function ColTitle({ text }: { text: string }) {
+  return (
+    <span
+      style={{
+        fontSize: "var(--font-size-xs)",
+        fontWeight: "var(--font-weight-medium)",
+        letterSpacing: "0.01em",
+      }}
+    >
+      {text}
+    </span>
+  );
+}
+
+function Count({ text }: { text: string }) {
+  return (
+    <span
+      style={{
+        fontFamily: "var(--font-family-code)",
+        fontSize: "var(--font-size-xs)",
+        color: "var(--color-text-secondary)",
+      }}
+    >
+      {text}
+    </span>
   );
 }

@@ -5,6 +5,13 @@
     <link rel="icon" type="image/svg+xml" href="/vite.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Agent 群聊</title>
+    <script>
+      // 首帧底色跟主题走，避免启动时闪一下白
+      try {
+        var saved = localStorage.getItem("agent-group.theme");
+        document.documentElement.style.background = saved === "light" ? "#f1f1f1" : "#101314";
+      } catch (e) {}
+    </script>
   </head>
 
   <body>

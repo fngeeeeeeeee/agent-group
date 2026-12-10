@@ -10,6 +10,10 @@
     "tauri": "tauri"
   },
   "dependencies": {
+    "@astryxdesign/core": "^0.7.22",
+    "@astryxdesign/theme-gothic": "^0.7.22",
+    "@astryxdesign/theme-neutral": "^0.7.22",
+    "@stylexjs/stylex": "^0.19.2",
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-dialog": "^2.9.0",
     "@tauri-apps/plugin-opener": "^2",
