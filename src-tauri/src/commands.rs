@@ -4,9 +4,11 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use serde::Serialize;
+use tauri::{AppHandle, State};
 
 use crate::agent::{self, dsh, AgentRequest};
 use crate::config::{self, AgentKind, Config};
+use crate::orchestrator::{self, ChatStart, Sessions};
 use crate::process;
 use crate::workspace::Workspace;
 
@@ -107,9 +109,34 @@ pub fn open_workspace(path: String) -> Result<(), String> {
         .map_err(|e| format!("打不开文件夹：{e}"))
 }
 
+/// 启动一次群聊会话：立刻返回，进度通过 `agent-group:event` 事件推给前端。
+#[tauri::command]
+pub fn start_chat(
+    app: AppHandle,
+    sessions: State<'_, Sessions>,
+    job: ChatStart,
+) -> Result<(), String> {
+    orchestrator::start(app, sessions.inner().clone(), job)
+}
+
+#[tauri::command]
+pub fn pause_chat(sessions: State<'_, Sessions>, group_id: String) -> Result<(), String> {
+    sessions.pause(&group_id)
+}
+
+#[tauri::command]
+pub fn resume_chat(sessions: State<'_, Sessions>, group_id: String) -> Result<(), String> {
+    sessions.resume(&group_id)
+}
+
+#[tauri::command]
+pub fn stop_chat(sessions: State<'_, Sessions>, group_id: String) -> Result<(), String> {
+    sessions.stop(&group_id);
+    Ok(())
+}
+
 #[derive(Debug, Clone, Serialize)]
-pub struct RunOnceResult {
-    pub text: String,
+pub struct RunOnceResult {    pub text: String,
     pub log: String,
     pub exit: Option<i32>,
     pub timed_out: bool,

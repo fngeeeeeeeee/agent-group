@@ -8,6 +8,7 @@ pub mod agent;
 pub mod commands;
 pub mod config;
 pub mod mention;
+pub mod orchestrator;
 pub mod process;
 pub mod prompt;
 pub mod workspace;
@@ -56,6 +57,7 @@ pub fn run() {
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .manage(orchestrator::Sessions::default())
         .setup(|app| {
             if app.get_webview_window("main").is_none() {
                 return Err("main window was not created".into());
@@ -74,6 +76,10 @@ pub fn run() {
             commands::load_config,
             commands::save_config,
             commands::open_workspace,
+            commands::start_chat,
+            commands::pause_chat,
+            commands::resume_chat,
+            commands::stop_chat,
             commands::run_once,
         ])
         .run(tauri::generate_context!());

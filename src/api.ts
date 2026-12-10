@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import type { AgentKind, CliStatus, Config, RunOnceResult } from "./types";
+import type { AgentKind, ChatStart, CliStatus, Config, GroupEvent, RunOnceResult } from "./types";
 
 // 在浏览器里预览界面时没有 Tauri 注入，用它决定是否走演示数据
 export const IS_TAURI =
@@ -25,6 +26,26 @@ export function saveConfig(config: Config): Promise<void> {
 
 export function openWorkspace(path: string): Promise<void> {
   return invoke<void>("open_workspace", { path });
+}
+
+export function startChat(job: ChatStart): Promise<void> {
+  return invoke<void>("start_chat", { job });
+}
+
+export function pauseChat(groupId: string): Promise<void> {
+  return invoke<void>("pause_chat", { groupId });
+}
+
+export function resumeChat(groupId: string): Promise<void> {
+  return invoke<void>("resume_chat", { groupId });
+}
+
+export function stopChat(groupId: string): Promise<void> {
+  return invoke<void>("stop_chat", { groupId });
+}
+
+export function onGroupEvent(handler: (e: GroupEvent) => void): Promise<() => void> {
+  return listen<GroupEvent>("agent-group:event", (ev) => handler(ev.payload));
 }
 
 export function runOnce(o: {

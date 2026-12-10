@@ -1,5 +1,6 @@
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
+import { IS_TAURI } from "../api";
 import { AGENTS } from "../types";
 import type { SessionState, TurnInfo } from "../types";
 
@@ -66,7 +67,7 @@ export default function SessionBar({
         </span>
       ) : (
         <span style={{ fontSize: "var(--font-size-xs)", color: "var(--color-text-secondary)" }}>
-          {canControl ? "演示模式：可在这里暂停 / 继续 / 终止" : "就绪"}
+          {IS_TAURI ? "就绪" : "演示模式：可在这里暂停 / 继续 / 终止"}
         </span>
       )}
 

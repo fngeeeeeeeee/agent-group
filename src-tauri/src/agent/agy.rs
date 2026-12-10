@@ -100,6 +100,7 @@ mod tests {
             stdout: stdout.into(),
             stderr: String::new(),
             timed_out: false,
+            cancelled: false,
             log_path: PathBuf::from("x.log"),
             duration: Duration::from_secs(1),
         }

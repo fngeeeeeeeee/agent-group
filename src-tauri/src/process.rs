@@ -4,6 +4,8 @@ use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Context, Result};
@@ -26,6 +28,8 @@ pub struct RunOutput {
     pub stdout: String,
     pub stderr: String,
     pub timed_out: bool,
+    /// 被外部取消（用户点了终止），与超时区分开
+    pub cancelled: bool,
     pub log_path: PathBuf,
     pub duration: Duration,
 }
@@ -137,6 +141,16 @@ mod job {
 }
 
 pub async fn run(spec: &CommandSpec, timeout: Duration, log_path: &Path) -> Result<RunOutput> {
+    run_with_cancel(spec, timeout, log_path, None).await
+}
+
+/// `cancel` 被置位时立刻终止整棵进程树，结果里 `cancelled = true`。
+pub async fn run_with_cancel(
+    spec: &CommandSpec,
+    timeout: Duration,
+    log_path: &Path,
+    cancel: Option<Arc<AtomicBool>>,
+) -> Result<RunOutput> {
     let started = Instant::now();
     let job = job::Job::new().ok();
 
@@ -183,29 +197,48 @@ pub async fn run(spec: &CommandSpec, timeout: Duration, log_path: &Path) -> Resu
     let err_task = tokio::spawn(collect(stderr, "[err] ", log_err));
 
     let mut status = None;
-    let timed_out = match tokio::time::timeout(timeout, child.wait()).await {
-        Ok(Ok(s)) => {
-            status = Some(s);
-            false
+    let mut timed_out = false;
+    let mut cancelled = false;
+    let pid = child.id();
+    let kill_tree_now = |job: &Option<job::Job>| {
+        if let Some(job) = job {
+            job.kill_all();
         }
-        Ok(Err(e)) => return Err(anyhow!("等待子进程失败：{e}")),
-        Err(_) => {
-            if let Some(job) = &job {
-                job.kill_all();
-            }
-            if let Some(pid) = child.id() {
-                kill_tree(pid);
-            }
-            let _ = child.wait().await;
-            true
+        if let Some(pid) = pid {
+            kill_tree(pid);
         }
     };
+
+    // 轮询而不是 select：Child::wait 被其它分支丢弃时的行为不值得依赖
+    let mut tick = tokio::time::interval(Duration::from_millis(120));
+    loop {
+        if let Some(s) = child.try_wait()? {
+            status = Some(s);
+            break;
+        }
+        if cancel.as_ref().is_some_and(|c| c.load(Ordering::Relaxed)) {
+            cancelled = true;
+            kill_tree_now(&job);
+            let _ = child.wait().await;
+            break;
+        }
+        if started.elapsed() >= timeout {
+            timed_out = true;
+            kill_tree_now(&job);
+            let _ = child.wait().await;
+            break;
+        }
+        tick.tick().await;
+    }
 
     let stdout = out_task.await.unwrap_or_default();
     let stderr = err_task.await.unwrap_or_default();
     let exit = status.and_then(|s| s.code());
 
-    if timed_out {
+    if cancelled {
+        writeln!(log, "---")?;
+        writeln!(log, "[warn] 已被用户终止，进程树已清理")?;
+    } else if timed_out {
         writeln!(log, "---")?;
         writeln!(log, "[warn] 超时 {:?}，已终止进程树", timeout)?;
     } else {
@@ -214,10 +247,11 @@ pub async fn run(spec: &CommandSpec, timeout: Duration, log_path: &Path) -> Resu
     }
 
     Ok(RunOutput {
-        exit: if timed_out { None } else { exit },
+        exit: if timed_out || cancelled { None } else { exit },
         stdout,
         stderr,
         timed_out,
+        cancelled,
         log_path: log_path.to_path_buf(),
         duration: started.elapsed(),
     })

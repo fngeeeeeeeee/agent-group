@@ -115,7 +115,7 @@ export default function App() {
                   session={a.session}
                   turn={a.turn}
                   missing={g.missing}
-                  canControl={!IS_TAURI}
+                  canControl
                   onPause={() => g.pause(a.id)}
                   onResume={() => g.resume(a.id)}
                   onStop={() => g.stop(a.id)}

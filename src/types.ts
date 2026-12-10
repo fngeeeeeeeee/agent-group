@@ -68,7 +68,7 @@ export const EMPTY_BOARD: TaskBoard = {
   blocked: [],
 };
 
-export type TurnReason = "mention" | "fallback" | "user" | "done";
+export type TurnReason = "mention" | "fallback" | "user" | "done" | "thinking";
 
 export type TurnInfo = {
   from: AgentKind;
@@ -128,6 +128,56 @@ export type RunOnceResult = {
   timed_out: boolean;
   secs: number;
 };
+
+// ---- 桌面模式：发给 Rust 编排器的会话描述 ----
+
+export type ChatStart = {
+  group_id: string;
+  workspace: string;
+  task: string;
+  members: MemberConfig[];
+  max_rounds: number;
+  max_calls: number;
+  per_call_timeout_secs: number;
+  max_duration_secs: number;
+  bypass: boolean;
+};
+
+// 编排器通过 agent-group:event 推来的事件，字段名与 Rust 侧一致
+export type GroupEvent =
+  | { kind: "state"; group_id: string; state: SessionState }
+  | {
+      kind: "message";
+      group_id: string;
+      from: string;
+      agent: AgentKind | null;
+      role: Role | null;
+      text: string;
+      meta: string | null;
+      error: boolean;
+    }
+  | {
+      kind: "turn";
+      group_id: string;
+      from: AgentKind;
+      to: AgentKind | null;
+      round: number;
+      call: number;
+      reason: TurnReason;
+    }
+  | {
+      kind: "usage";
+      group_id: string;
+      rounds: number;
+      calls: number;
+      elapsed_secs: number;
+    }
+  | {
+      kind: "agent";
+      group_id: string;
+      agent: AgentKind;
+      state: AgentRuntime;
+    };
 
 export function initialMembers(): Record<AgentKind, MemberState> {
   return {

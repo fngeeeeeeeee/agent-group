@@ -148,8 +148,7 @@ export function useGroups() {
     [patch, pushMsg],
   );
 
-  const detect = useCallback(async () => {
-    setDetecting(true);
+  const detect = useCallback(async () => {    setDetecting(true);
     try {
       const list = await api.detectClis();
       setClis(list);
@@ -166,6 +165,57 @@ export function useGroups() {
       setDetecting(false);
     }
   }, [say]);
+
+  // 桌面模式：把 Rust 编排器推来的事件落回对应的群
+  useEffect(() => {
+    if (!api.IS_TAURI) return;
+    let unlisten: (() => void) | undefined;
+    let disposed = false;
+    void api
+      .onGroupEvent((e) => {
+        const em = emitFor(e.group_id);
+        switch (e.kind) {
+          case "state":
+            em.state(e.state);
+            break;
+          case "message":
+            em.message({
+              ts: Date.now(),
+              kind: e.agent ? "agent" : "system",
+              from: e.from,
+              agent: e.agent ?? undefined,
+              role: e.role ?? undefined,
+              text: e.text,
+              meta: e.meta ?? undefined,
+              error: e.error || undefined,
+            });
+            break;
+          case "turn":
+            em.turn({
+              from: e.from,
+              to: e.to,
+              round: e.round,
+              call: e.call,
+              reason: e.reason,
+            });
+            break;
+          case "usage":
+            em.usage({ rounds: e.rounds, calls: e.calls, elapsedSec: e.elapsed_secs });
+            break;
+          case "agent":
+            em.agent(e.agent, e.state);
+            break;
+        }
+      })
+      .then((un) => {
+        if (disposed) un();
+        else unlisten = un;
+      });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [emitFor]);
 
   const bootRef = useRef(false);
 
@@ -356,6 +406,7 @@ export function useGroups() {
       const ctl = ctlRefs.current.get(gid);
       if (ctl) ctl.stopped = true;
       ctlRefs.current.delete(gid);
+      if (api.IS_TAURI) void api.stopChat(gid).catch(() => {});
       setGroups((prev) => prev.filter((g) => g.id !== gid));
       if (activeIdRef.current === gid) {
         select(groupsRef.current[0]?.id ?? null);
@@ -458,42 +509,27 @@ export function useGroups() {
         return;
       }
 
-      // 桌面应用：调度器还没接通，这一句先直接交给 Leader 跑一次
+      // 桌面应用：交给 Rust 编排器跑整个群聊循环，进度走事件回来
       patch(gid, () => ({
         session: "running",
+        turn: null,
         runtime: { ...idleRuntime(), [lead]: "running" },
       }));
       try {
-        const r = await api.runOnce({
-          kind: lead,
-          prompt: text,
-          cwd: snap.workspace,
+        await api.startChat({
+          group_id: gid,
+          workspace: snap.workspace,
+          task: text,
+          members: toMemberConfigs(snap.members),
+          max_rounds: limits.max_rounds,
+          max_calls: limits.max_calls,
+          per_call_timeout_secs: limits.per_call_timeout_secs,
+          max_duration_secs: limits.max_duration_secs,
           bypass,
-          timeoutSecs: limits.per_call_timeout_secs,
-        });
-        patch(gid, (g) => ({
-          session: "done",
-          runtime: { ...g.runtime, [lead]: "idle" },
-          usage: {
-            ...g.usage,
-            calls: g.usage.calls + 1,
-            elapsedSec: g.usage.elapsedSec + Math.round(r.secs),
-          },
-        }));
-        pushMsg(gid, {
-          kind: "agent",
-          from: AGENTS[lead].name,
-          agent: lead,
-          role: "leader",
-          text: r.text,
-          meta: `${r.secs.toFixed(1)}s · 退出码 ${String(r.exit)}${r.timed_out ? " · 超时" : ""}`,
         });
       } catch (e) {
-        say(gid, String(e), true);
-        patch(gid, (g) => ({
-          session: "error",
-          runtime: { ...g.runtime, [lead]: "idle" },
-        }));
+        say(gid, `启动会话失败：${String(e)}`, true);
+        patch(gid, () => ({ session: "error" }));
       }
     },
     [bypass, emitFor, limits, patch, pushMsg, say],
@@ -503,6 +539,15 @@ export function useGroups() {
     (gid: string) => {
       const g = groupsRef.current.find((x) => x.id === gid);
       if (!g || g.session !== "running") return;
+      if (api.IS_TAURI) {
+        patch(gid, () => ({ session: "paused" }));
+        void api.pauseChat(gid).catch((e) => {
+          say(gid, `暂停失败：${String(e)}`, true);
+          patch(gid, () => ({ session: "running" }));
+        });
+        say(gid, "已暂停：当前这次调用跑完就停，点「继续」接着来。");
+        return;
+      }
       const ctl = ctlRefs.current.get(gid);
       if (ctl) ctl.paused = true;
       patch(gid, () => ({ session: "paused" }));
@@ -515,6 +560,12 @@ export function useGroups() {
     (gid: string) => {
       const g = groupsRef.current.find((x) => x.id === gid);
       if (!g || g.session !== "paused") return;
+      if (api.IS_TAURI) {
+        void api.resumeChat(gid).catch((e) => say(gid, `继续失败：${String(e)}`, true));
+        patch(gid, () => ({ session: "running" }));
+        say(gid, "已继续。");
+        return;
+      }
       const ctl = ctlRefs.current.get(gid);
       if (ctl) ctl.paused = false;
       patch(gid, () => ({ session: "running" }));
@@ -523,12 +574,19 @@ export function useGroups() {
     [patch, say],
   );
 
-  const stop = useCallback((gid: string) => {
-    const g = groupsRef.current.find((x) => x.id === gid);
-    if (!g || (g.session !== "running" && g.session !== "paused")) return;
-    const ctl = ctlRefs.current.get(gid);
-    if (ctl) ctl.stopped = true;
-  }, []);
+  const stop = useCallback(
+    (gid: string) => {
+      const g = groupsRef.current.find((x) => x.id === gid);
+      if (!g || (g.session !== "running" && g.session !== "paused")) return;
+      if (api.IS_TAURI) {
+        void api.stopChat(gid).catch((e) => say(gid, `终止失败：${String(e)}`, true));
+        return;
+      }
+      const ctl = ctlRefs.current.get(gid);
+      if (ctl) ctl.stopped = true;
+    },
+    [say],
+  );
 
   const saveSettings = useCallback((nextLimits: Limits, nextBypass: boolean) => {
     setLimits(nextLimits);
