@@ -135,6 +135,7 @@ function group(over: Partial<Group> & { id: string; name: string; workspace: str
     draft: "",
     messages: [],
     session: "idle",
+    canRetry: false,
     usage: { ...EMPTY_USAGE },
     board: { ...EMPTY_BOARD, todo: [], doing: [], done: [], blocked: [] },
     turn: null,

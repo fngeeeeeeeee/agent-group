@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import type {
   AgentKind,
+  ChatRetry,
   ChatStart,
   CliStatus,
   Config,
@@ -58,6 +59,10 @@ export function loadGroupHistory(groupId: string, workspace: string): Promise<Gr
 
 export function startChat(job: ChatStart): Promise<void> {
   return invoke<void>("start_chat", { job });
+}
+
+export function retryChat(request: ChatRetry): Promise<void> {
+  return invoke<void>("retry_chat", { request });
 }
 
 export function pauseChat(groupId: string): Promise<void> {

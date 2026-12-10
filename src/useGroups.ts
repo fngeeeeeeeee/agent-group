@@ -16,6 +16,7 @@ import type {
   AgentKind,
   AgentRuntime,
   ChatMessage,
+  ChatRetry,
   CliStatus,
   Config,
   Group,
@@ -54,6 +55,7 @@ function emptyGroup(o: {
     draft: "",
     messages: [],
     session: "idle",
+    canRetry: false,
     usage: { ...EMPTY_USAGE },
     board: { ...EMPTY_BOARD, todo: [], doing: [], done: [], blocked: [] },
     turn: null,
@@ -71,6 +73,16 @@ function toMemberConfigs(members: Record<AgentKind, MemberState>): MemberConfig[
     model: members[k].model ?? null,
     cli_path: members[k].cli_path ?? null,
   }));
+}
+
+function chatOptions(group: Group, limits: Limits, bypass: boolean): ChatRetry {
+  return {
+    group_id: group.id,
+    workspace: group.workspace,
+    members: toMemberConfigs(group.members),
+    ...limits,
+    bypass,
+  };
 }
 
 function groupFromConfig(gc: GroupConfig): Group {
@@ -105,6 +117,7 @@ async function restoreGroup(gc: GroupConfig): Promise<Group> {
       ...group,
       messages,
       session: history.state,
+      canRetry: history.can_retry,
       usage: {
         rounds: history.usage.rounds,
         calls: history.usage.calls,
@@ -219,7 +232,7 @@ export function useGroups() {
         const em = emitFor(e.group_id);
         switch (e.kind) {
           case "state":
-            em.state(e.state);
+            patch(e.group_id, () => ({ session: e.state, canRetry: e.can_retry }));
             break;
           case "message":
             em.message({
@@ -261,7 +274,7 @@ export function useGroups() {
       disposed = true;
       unlisten?.();
     };
-  }, [emitFor]);
+  }, [emitFor, patch]);
 
   const bootRef = useRef(false);
 
@@ -593,28 +606,41 @@ export function useGroups() {
       // 桌面应用：交给 Rust 编排器跑整个群聊循环，进度走事件回来
       patch(gid, () => ({
         session: "running",
+        canRetry: false,
         turn: null,
         usage: { ...EMPTY_USAGE },
         runtime: { ...idleRuntime(), [lead]: "running" },
       }));
       try {
-        await api.startChat({
-          group_id: gid,
-          workspace: snap.workspace,
-          task: text,
-          members: toMemberConfigs(snap.members),
-          max_rounds: limits.max_rounds,
-          max_calls: limits.max_calls,
-          per_call_timeout_secs: limits.per_call_timeout_secs,
-          max_duration_secs: limits.max_duration_secs,
-          bypass,
-        });
+        await api.startChat({ ...chatOptions(snap, limits, bypass), task: text });
       } catch (e) {
         say(gid, `启动会话失败：${String(e)}`, true);
-        patch(gid, () => ({ session: "error" }));
+        patch(gid, () => ({
+          session: "error",
+          canRetry: snap.canRetry,
+          usage: snap.usage,
+          turn: snap.turn,
+          runtime: idleRuntime(),
+        }));
       }
     },
     [bypass, emitFor, limits, patch, pushMsg, say],
+  );
+
+  const retry = useCallback(
+    async (gid: string) => {
+      const group = groupsRef.current.find((g) => g.id === gid);
+      if (!api.IS_TAURI || group?.session !== "error" || !group.canRetry) return;
+
+      patch(gid, () => ({ session: "running", canRetry: false }));
+      try {
+        await api.retryChat(chatOptions(group, limits, bypass));
+      } catch (e) {
+        say(gid, `无法重试：${String(e)}`, true);
+        patch(gid, () => ({ session: "error", canRetry: true }));
+      }
+    },
+    [bypass, limits, patch, say],
   );
 
   const pause = useCallback(
@@ -705,6 +731,7 @@ export function useGroups() {
     chooseWorkspace,
     openWorkspace,
     send,
+    retry,
     pause,
     resume,
     stop,

@@ -125,6 +125,7 @@ export type Group = {
   draft: string;
   messages: ChatMessage[];
   session: SessionState;
+  canRetry: boolean;
   usage: Usage;
   board: TaskBoard;
   turn: TurnInfo | null;
@@ -143,6 +144,7 @@ export type RunOnceResult = {
 
 export type GroupHistory = {
   state: SessionState;
+  can_retry: boolean;
   messages: (Pick<ChatMessage, "kind" | "ts" | "from" | "text"> & {
     agent_id: AgentKind | null;
     role: Role | null;
@@ -167,9 +169,11 @@ export type ChatStart = {
   bypass: boolean;
 };
 
+export type ChatRetry = Omit<ChatStart, "task">;
+
 // 编排器通过 agent-group:event 推来的事件，字段名与 Rust 侧一致
 export type GroupEvent =
-  | { kind: "state"; group_id: string; state: SessionState }
+  | { kind: "state"; group_id: string; state: SessionState; can_retry: boolean }
   | {
       kind: "message";
       group_id: string;

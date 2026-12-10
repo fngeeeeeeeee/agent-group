@@ -119,6 +119,7 @@ export default function App() {
                   onPause={() => g.pause(a.id)}
                   onResume={() => g.resume(a.id)}
                   onStop={() => g.stop(a.id)}
+                  onRetry={IS_TAURI && a.canRetry ? () => void g.retry(a.id) : undefined}
                 />
                 <Composer
                   value={a.draft}

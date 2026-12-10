@@ -9,8 +9,8 @@ use tauri::{AppHandle, State};
 use crate::agent::{self, dsh, AgentRequest};
 use crate::board::{self, TaskBoard};
 use crate::config::{self, AgentKind, Config};
-use crate::history::{self, History};
-use crate::orchestrator::{self, ChatStart, Sessions};
+use crate::history::{self, HistoryView};
+use crate::orchestrator::{self, ChatRetry, ChatStart, Sessions};
 use crate::process;
 use crate::workspace::Workspace;
 
@@ -134,7 +134,7 @@ pub fn read_board(workspace: String) -> TaskBoard {
 
 /// 读取上次桌面会话和消息。
 #[tauri::command]
-pub async fn load_group_history(group_id: String, workspace: String) -> Result<History, String> {
+pub async fn load_group_history(group_id: String, workspace: String) -> Result<HistoryView, String> {
     history::load(&group_id, &workspace).map_err(|e| format!("{e:#}"))
 }
 
@@ -146,6 +146,15 @@ pub async fn start_chat(
     job: ChatStart,
 ) -> Result<(), String> {
     orchestrator::start(app, sessions.inner().clone(), job)
+}
+
+#[tauri::command]
+pub async fn retry_chat(
+    app: AppHandle,
+    sessions: State<'_, Sessions>,
+    request: ChatRetry,
+) -> Result<(), String> {
+    orchestrator::retry(app, sessions.inner().clone(), request)
 }
 
 #[tauri::command]

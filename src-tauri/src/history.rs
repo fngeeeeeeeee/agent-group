@@ -10,7 +10,7 @@ use chrono::{Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
 use serde::{Deserialize, Serialize};
 
 use crate::config::{self, AgentKind};
-use crate::orchestrator::GroupEvent;
+use crate::orchestrator::{GroupEvent, RetryCheckpoint};
 use crate::workspace::{ARCHIVE_MARKER, Workspace};
 
 const VERSION: u32 = 1;
@@ -65,13 +65,24 @@ struct Turn {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-pub struct History {
+struct History {
     version: u32,
     group_id: String,
     state: SessionState,
     messages: Vec<Message>,
     usage: Usage,
     turn: Option<Turn>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    retry: Option<Box<RetryCheckpoint>>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct HistoryView {
+    state: SessionState,
+    messages: Vec<Message>,
+    usage: Usage,
+    turn: Option<Turn>,
+    can_retry: bool,
 }
 
 impl History {
@@ -83,6 +94,7 @@ impl History {
             messages: Vec::new(),
             usage: Usage::default(),
             turn: None,
+            retry: None,
         }
     }
 }
@@ -114,7 +126,7 @@ fn read(path: &Path, group_id: &str) -> Result<Option<History>> {
     Ok(Some(history))
 }
 
-pub fn load(group_id: &str, workspace: &str) -> Result<History> {
+pub fn load(group_id: &str, workspace: &str) -> Result<HistoryView> {
     let mut history = match read(&archive_path(&archive_dir(), group_id), group_id)? {
         Some(history) => history,
         None => {
@@ -128,7 +140,13 @@ pub fn load(group_id: &str, workspace: &str) -> Result<History> {
     if matches!(history.state, SessionState::Running | SessionState::Paused) {
         history.state = SessionState::Interrupted;
     }
-    Ok(history)
+    Ok(HistoryView {
+        state: history.state,
+        messages: history.messages,
+        usage: history.usage,
+        turn: history.turn,
+        can_retry: history.state == SessionState::Error && history.retry.is_some(),
+    })
 }
 
 pub struct Recorder {
@@ -140,10 +158,44 @@ pub struct Recorder {
 
 impl Recorder {
     pub fn start(group_id: &str, workspace: &Workspace, task: &str) -> Result<Self> {
-        Self::start_in(&archive_dir(), group_id, workspace, task)
+        let mut recorder = Self::open(&archive_dir(), group_id)?;
+        let history = &mut recorder.history;
+        if history.state == SessionState::Idle && history.messages.is_empty() {
+            history.messages = read_legacy(workspace)?;
+        }
+        history.state = SessionState::Running;
+        history.usage = Usage::default();
+        history.turn = None;
+        history.retry = None;
+        history.messages.push(Message {
+            kind: MessageKind::User,
+            ts: Local::now().timestamp_millis(),
+            from: "你".into(),
+            agent_id: None,
+            role: None,
+            text: task.into(),
+            meta: None,
+            error: false,
+        });
+        recorder.save()?;
+        Ok(recorder)
     }
 
-    fn start_in(dir: &Path, group_id: &str, workspace: &Workspace, task: &str) -> Result<Self> {
+    pub fn open_retry(group_id: &str) -> Result<(Self, RetryCheckpoint)> {
+        let mut recorder = Self::open(&archive_dir(), group_id)?;
+        if recorder.history.state != SessionState::Error {
+            bail!("当前会话没有可重试的失败调用");
+        }
+        let checkpoint = recorder.history.retry.take().context("找不到失败调用的重试存档")?;
+        Ok((recorder, *checkpoint))
+    }
+
+    pub fn begin_retry(&mut self) -> Result<()> {
+        self.history.state = SessionState::Running;
+        self.save()
+    }
+
+    fn open(dir: &Path, group_id: &str) -> Result<Self> {
         fs::create_dir_all(dir).context("无法创建会话存档目录")?;
         let path = archive_path(dir, group_id);
         let lock = OpenOptions::new()
@@ -156,40 +208,21 @@ impl Recorder {
         lock.try_lock()
             .context("无法锁定会话存档，可能有另一个窗口正在运行这个群")?;
 
-        let mut history = match read(&path, group_id)? {
-            Some(history) => history,
-            None => {
-                let mut history = History::empty(group_id);
-                history.messages = read_legacy(workspace)?;
-                history
-            }
-        };
-        history.state = SessionState::Running;
-        history.usage = Usage::default();
-        history.turn = None;
-        history.messages.push(Message {
-            kind: MessageKind::User,
-            ts: Local::now().timestamp_millis(),
-            from: "你".into(),
-            agent_id: None,
-            role: None,
-            text: task.into(),
-            meta: None,
-            error: false,
-        });
-        let recorder = Self {
+        let history = read(&path, group_id)?.unwrap_or_else(|| History::empty(group_id));
+        Ok(Self {
             path,
             history,
             _lock: lock,
             warned: false,
-        };
-        recorder.save()?;
-        Ok(recorder)
+        })
     }
 
     pub fn record(&mut self, event: &GroupEvent) -> Option<String> {
         match event {
-            GroupEvent::State { state, .. } => self.history.state = *state,
+            GroupEvent::State { state, retry, .. } => {
+                self.history.state = *state;
+                self.history.retry = retry.clone();
+            }
             GroupEvent::Message {
                 from,
                 agent,

@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 
 use crate::agent::{self, AgentRequest};
-use crate::config::AgentKind;
+use crate::config::{AgentKind, Limits};
 use crate::history::{Recorder, SessionState};
 use crate::mention::{self, RouteReason};
 use crate::process;
@@ -20,7 +20,7 @@ use crate::workspace::Workspace;
 
 pub const EVENT_NAME: &str = "agent-group:event";
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MemberSpec {
     pub name: String,
     pub cli: AgentKind,
@@ -31,7 +31,7 @@ pub struct MemberSpec {
     pub cli_path: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatStart {
     pub group_id: String,
     pub workspace: String,
@@ -45,6 +45,64 @@ pub struct ChatStart {
     pub bypass: bool,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct ChatRetry {
+    pub group_id: String,
+    pub workspace: String,
+    pub members: Vec<MemberSpec>,
+    #[serde(flatten)]
+    pub limits: Limits,
+    pub bypass: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RetryCheckpoint {
+    job: ChatStart,
+    call: RetryCall,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct RetryCall {
+    agent: AgentKind,
+    sender: String,
+    message: String,
+    rounds: u32,
+    calls: u32,
+    elapsed: Duration,
+}
+
+impl RetryCheckpoint {
+    fn prepare(mut self, request: ChatRetry) -> Result<Self, String> {
+        if self.job.group_id != request.group_id || self.job.workspace != request.workspace {
+            return Err("请切回这次会话原来的工作文件夹后重试".into());
+        }
+        // 保留原来的路由和任务，允许用户先修正 CLI 路径和限额。
+        for member in &mut self.job.members {
+            let Some(updated) = request.members.iter().find(|m| m.cli == member.cli) else {
+                return Err(format!("请先把本次会话的成员「{}」加回群聊", member.name));
+            };
+            member.cli_path = updated.cli_path.clone();
+            member.model = updated.model.clone();
+        }
+        self.job.max_rounds = request.limits.max_rounds;
+        self.job.max_calls = request.limits.max_calls;
+        self.job.per_call_timeout_secs = request.limits.per_call_timeout_secs;
+        self.job.max_duration_secs = request.limits.max_duration_secs;
+        self.job.bypass = request.bypass;
+        validate(&self.job)?;
+        if !self.job.members.iter().any(|m| m.cli == self.call.agent) {
+            return Err("存档里找不到需要重试的成员".into());
+        }
+        if self.call.calls >= self.job.max_calls
+            || self.call.rounds > self.job.max_rounds
+            || self.call.elapsed >= Duration::from_secs(self.job.max_duration_secs)
+        {
+            return Err("重试需要剩余的调用、轮次和时间额度，可在「限额与权限」中调整".into());
+        }
+        Ok(self)
+    }
+}
+
 /// 推给前端的事件。字段名保持 snake_case，和 `run_once` 的返回一致。
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -52,6 +110,9 @@ pub enum GroupEvent {
     State {
         group_id: String,
         state: SessionState,
+        can_retry: bool,
+        #[serde(skip)]
+        retry: Option<Box<RetryCheckpoint>>,
     },
     Message {
         group_id: String,
@@ -156,11 +217,39 @@ pub fn start(app: AppHandle, sessions: Sessions, job: ChatStart) -> Result<(), S
             return Err(format!("无法保存会话：{error:#}"));
         }
     };
+    launch(app, sessions, job, handle, recorder, None);
+    Ok(())
+}
+
+pub fn retry(app: AppHandle, sessions: Sessions, request: ChatRetry) -> Result<(), String> {
+    let gid = request.group_id.clone();
+    let handle = sessions.begin(&gid)?;
+    let prepared = (|| {
+        let (mut recorder, checkpoint) = Recorder::open_retry(&gid).map_err(|e| format!("{e:#}"))?;
+        let checkpoint = checkpoint.prepare(request)?;
+        recorder.begin_retry().map_err(|e| format!("无法保存重试状态：{e:#}"))?;
+        Ok::<_, String>((recorder, checkpoint))
+    })();
+    let (recorder, checkpoint) = match prepared {
+        Ok(prepared) => prepared,
+        Err(error) => {
+            sessions.end(&gid);
+            return Err(error);
+        }
+    };
+    launch(app, sessions, checkpoint.job, handle, recorder, Some(checkpoint.call));
+    Ok(())
+}
+
+fn launch(
+    app: AppHandle, sessions: Sessions, job: ChatStart, handle: Handle, recorder: Recorder,
+    retry: Option<RetryCall>,
+) {
+    let gid = job.group_id.clone();
     tauri::async_runtime::spawn(async move {
-        run(Sink::App { app, recorder: Arc::new(Mutex::new(recorder)) }, job, handle).await;
+        run(Sink::App { app, recorder: Arc::new(Mutex::new(recorder)) }, job, handle, retry).await;
         sessions.end(&gid);
     });
-    Ok(())
 }
 
 fn validate(job: &ChatStart) -> Result<(), String> {
@@ -238,6 +327,17 @@ fn set_state(sink: &Sink, gid: &str, state: SessionState) {
     sink.emit(GroupEvent::State {
         group_id: gid.to_string(),
         state,
+        can_retry: false,
+        retry: None,
+    });
+}
+
+fn set_retryable_failure(sink: &Sink, job: &ChatStart, call: RetryCall) {
+    sink.emit(GroupEvent::State {
+        group_id: job.group_id.clone(),
+        state: SessionState::Error,
+        can_retry: true,
+        retry: Some(Box::new(RetryCheckpoint { job: job.clone(), call })),
     });
 }
 
@@ -255,17 +355,22 @@ fn emit_board(sink: &Sink, gid: &str, ws: &Workspace, last: &mut Option<crate::b
     });
 }
 
-async fn run(sink: Sink, job: ChatStart, handle: Handle) {
+async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall>) {
     let gid = job.group_id.clone();
     let ws = Workspace::new(PathBuf::from(&job.workspace));
 
     if let Err(e) = ws.ensure_layout(&job.task) {
         say(&sink, &gid, format!("无法准备工作区 .group 目录：{e}"), true);
-        set_state(&sink, &gid, SessionState::Error);
+        match retry {
+            Some(call) => set_retryable_failure(&sink, &job, call),
+            None => set_state(&sink, &gid, SessionState::Error),
+        }
         return;
     }
-    if let Err(e) = ws.append_task(&job.task) {
-        say(&sink, &gid, format!("写入群聊记录失败：{e}"), true);
+    if retry.is_none() {
+        if let Err(e) = ws.append_task(&job.task) {
+            say(&sink, &gid, format!("写入群聊记录失败：{e}"), true);
+        }
     }
 
     let members: Vec<mention::Member> = job
@@ -285,11 +390,22 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle) {
         job.members.iter().map(|m| (m.name.as_str(), m)).collect();
 
     let t0 = Instant::now();
-    let mut rounds: u32 = 0;
-    let mut calls: u32 = 0;
-    let mut sender = "你".to_string();
-    let mut message = job.task.clone();
-    let mut current = leader.clone();
+    let mut retrying = retry.is_some();
+    let (mut rounds, mut calls, mut sender, mut message, mut current, previously_elapsed) =
+        match retry {
+            Some(call) => {
+                let Some(member) = job.members.iter().find(|m| m.cli == call.agent) else {
+                    say(&sink, &gid, "存档里找不到需要重试的成员。", true);
+                    set_state(&sink, &gid, SessionState::Error);
+                    return;
+                };
+                let name = member.name.clone();
+                say(&sink, &gid, format!("正在重试「{name}」的调用。"), false);
+                (call.rounds, call.calls, call.sender, call.message, name, call.elapsed)
+            }
+            None => (0, 0, "你".into(), job.task.clone(), leader.clone(), Duration::ZERO),
+        };
+    let elapsed = || previously_elapsed.saturating_add(t0.elapsed());
     let mut pause_announced = false;
     let mut last_board: Option<crate::board::TaskBoard> = None;
 
@@ -330,7 +446,7 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle) {
             set_state(&sink, &gid, SessionState::Stopped);
             return;
         }
-        if t0.elapsed() >= Duration::from_secs(job.max_duration_secs) {
+        if elapsed() >= Duration::from_secs(job.max_duration_secs) {
             say(
                 &sink,
                 &gid,
@@ -342,7 +458,8 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle) {
         }
 
         let is_leader = current == leader;
-        if is_leader {
+        let retry_this_call = std::mem::take(&mut retrying);
+        if is_leader && !retry_this_call {
             if rounds >= job.max_rounds {
                 say(
                     &sink,
@@ -362,6 +479,17 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle) {
             return;
         };
         let kind = spec.cli;
+        let fail = |text: String, calls| {
+            say(&sink, &gid, text, true);
+            set_retryable_failure(&sink, &job, RetryCall {
+                agent: kind,
+                sender: sender.clone(),
+                message: message.clone(),
+                rounds,
+                calls,
+                elapsed: elapsed(),
+            });
+        };
 
         emit(
             &sink,
@@ -397,22 +525,19 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle) {
         let adapter = match agent::resolve_adapter(kind, spec.cli_path.as_deref()) {
             Ok(a) => a,
             Err(e) => {
-                say(&sink, &gid, format!("{current} 不可用：{e}"), true);
-                set_state(&sink, &gid, SessionState::Error);
+                fail(format!("{current} 不可用：{e}"), calls);
                 return;
             }
         };
         let cmd = match adapter.build(&req) {
             Ok(c) => c,
             Err(e) => {
-                say(&sink, &gid, format!("{current} 的命令拼装失败：{e}"), true);
-                set_state(&sink, &gid, SessionState::Error);
+                fail(format!("{current} 的命令拼装失败：{e}"), calls);
                 return;
             }
         };
         if let Err(e) = std::fs::create_dir_all(ws.runs_dir()) {
-            say(&sink, &gid, format!("无法创建运行日志目录：{e}"), true);
-            set_state(&sink, &gid, SessionState::Error);
+            fail(format!("无法创建运行日志目录：{e}"), calls);
             return;
         }
         let log = ws.new_run_log(&current);
@@ -438,13 +563,7 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle) {
         let out = match out {
             Ok(o) => o,
             Err(e) => {
-                say(
-                    &sink,
-                    &gid,
-                    format!("{current} 运行失败：{e}\n\n日志：{}", log.display()),
-                    true,
-                );
-                set_state(&sink, &gid, SessionState::Error);
+                fail(format!("{current} 运行失败：{e}\n\n日志：{}", log.display()), calls);
                 return;
             }
         };
@@ -456,7 +575,7 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle) {
                 group_id: gid.clone(),
                 rounds,
                 calls,
-                elapsed_secs: t0.elapsed().as_secs(),
+                elapsed_secs: elapsed().as_secs(),
             },
         );
 
@@ -466,26 +585,21 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle) {
             return;
         }
         if out.timed_out {
-            say(
-                &sink,
-                &gid,
+            fail(
                 format!("{current} 这次调用超过 {} 秒，已终止进程树。", job.per_call_timeout_secs),
-                true,
+                calls,
             );
-            set_state(&sink, &gid, SessionState::Error);
             return;
         }
 
         let answer = match adapter.extract_final(&out) {
-            Ok(t) => t,
+            Ok(t) if out.exit == Some(0) => t,
+            Ok(_) => {
+                fail(format!("{current} 运行失败（退出码 {:?}）\n\n日志：{}", out.exit, log.display()), calls);
+                return;
+            }
             Err(e) => {
-                say(
-                    &sink,
-                    &gid,
-                    format!("{current} 的输出读不出来：{e}\n\n日志：{}", log.display()),
-                    true,
-                );
-                set_state(&sink, &gid, SessionState::Error);
+                fail(format!("{current} 的输出读不出来：{e}\n\n日志：{}", log.display()), calls);
                 return;
             }
         };
@@ -728,7 +842,7 @@ mod tests {
         let ws = j.workspace.clone();
 
         let sink = test_sink();
-        run(sink.clone(), j, handle(false, false)).await;
+        run(sink.clone(), j, handle(false, false), None).await;
 
         let evs = events_of(&sink);
         assert_eq!(
@@ -778,7 +892,7 @@ mod tests {
         j.max_calls = 1;
 
         let sink = test_sink();
-        run(sink.clone(), j, handle(false, false)).await;
+        run(sink.clone(), j, handle(false, false), None).await;
 
         let evs = events_of(&sink);
         assert_eq!(answers_of(&evs).len(), 1);
@@ -791,6 +905,61 @@ mod tests {
             .last();
         assert_eq!(last_calls, Some(1));
         assert_eq!(states_of(&evs).last(), Some(&SessionState::Stopped));
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn retries_a_failed_call_in_the_same_round_with_an_updated_path() {
+        let root = scratch("retry");
+        let failing = root.join("failed.cmd");
+        std::fs::write(
+            &failing,
+            "@echo off\r\necho {\"result\":\"@done invalid success\",\"is_error\":false}\r\nexit /b 1\r\n",
+        )
+        .unwrap();
+        let mut member = spec("Claude", AgentKind::Claude, true);
+        member.cli_path = Some(failing.display().to_string());
+        let mut j = job(vec![member.clone()]);
+        j.workspace = root.display().to_string();
+        j.max_rounds = 1;
+        j.max_calls = 1;
+
+        let sink = test_sink();
+        run(sink.clone(), j.clone(), handle(false, false), None).await;
+        let events = events_of(&sink);
+        assert!(answers_of(&events).is_empty());
+        let Some(GroupEvent::State {
+            state: SessionState::Error, can_retry: true, retry: Some(checkpoint), ..
+        }) = events.last() else {
+            panic!("the failed call must be available for manual retry");
+        };
+        assert_eq!(checkpoint.call.calls, 1);
+        assert_eq!(checkpoint.call.rounds, 1);
+
+        member.cli_path = Some(fake_cli(
+            &root,
+            "repaired.cmd",
+            r#"{"result":"@done repaired","is_error":false}"#,
+        ));
+        let request = |max_calls| ChatRetry {
+            group_id: j.group_id.clone(),
+            workspace: j.workspace.clone(),
+            members: vec![member.clone()],
+            limits: Limits { max_calls, max_rounds: 1, ..Limits::default() },
+            bypass: false,
+        };
+        assert!(checkpoint.as_ref().clone().prepare(request(1)).is_err());
+        let retry = checkpoint.as_ref().clone().prepare(request(2)).unwrap();
+        let sink = test_sink();
+        run(sink.clone(), retry.job, handle(false, false), Some(retry.call)).await;
+        let events = events_of(&sink);
+        assert!(events.iter().any(|event| matches!(event, GroupEvent::Usage {
+            rounds: 1, calls: 2, ..
+        })));
+        assert_eq!(states_of(&events).last(), Some(&SessionState::Done));
+        assert_eq!(answers_of(&events), vec![("Claude".into(), "@done repaired".into())]);
+        let chat = std::fs::read_to_string(Workspace::new(root).chat_path()).unwrap();
+        assert_eq!(chat.matches(crate::workspace::ARCHIVE_MARKER).count(), 1);
     }
 
     #[test]
@@ -838,7 +1007,7 @@ mod tests {
         j.workspace = root.display().to_string();
 
         let sink = test_sink();
-        run(sink.clone(), j, handle(true, true)).await;
+        run(sink.clone(), j, handle(true, true), None).await;
 
         let evs = events_of(&sink);
         assert_eq!(states_of(&evs), vec![SessionState::Running, SessionState::Paused, SessionState::Stopped]);

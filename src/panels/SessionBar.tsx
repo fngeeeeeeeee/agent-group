@@ -12,6 +12,7 @@ type Props = {
   onPause: () => void;
   onResume: () => void;
   onStop: () => void;
+  onRetry?: () => void;
 };
 
 const LABEL: Record<SessionState, string> = {
@@ -45,6 +46,7 @@ export default function SessionBar({
   onPause,
   onResume,
   onStop,
+  onRetry,
 }: Props) {
   const active = session === "running" || session === "paused";
 
@@ -80,6 +82,15 @@ export default function SessionBar({
       )}
 
       <div style={{ marginLeft: "auto", display: "flex", gap: "var(--spacing-2)" }}>
+        {session === "error" && onRetry && (
+          <Button
+            label="重试"
+            variant="primary"
+            size="sm"
+            tooltip="从失败的 CLI 调用继续"
+            onClick={onRetry}
+          />
+        )}
         {session === "running" && (
           <Button
             label="暂停"

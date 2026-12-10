@@ -82,6 +82,7 @@ pub fn run() {
             commands::read_board,
             commands::load_group_history,
             commands::start_chat,
+            commands::retry_chat,
             commands::pause_chat,
             commands::resume_chat,
             commands::stop_chat,
