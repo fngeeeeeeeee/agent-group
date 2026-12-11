@@ -3,7 +3,6 @@ pub(crate) mod agy;
 pub(crate) mod bridge;
 pub(crate) mod claude;
 pub(crate) mod codex;
-pub(crate) mod dsh;
 
 use std::sync::Mutex;
 use std::time::Duration;
@@ -42,7 +41,6 @@ pub(crate) struct Terminal {
 pub(crate) enum Client {
     Terminal(Terminal),
     Console(u32),
-    Browser(String),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -102,7 +100,6 @@ impl Control {
                 crate::process::open_terminal(&terminal.command, terminal.secret.as_ref())?
             }
             Client::Console(pid) => crate::process::open_console(*pid)?,
-            Client::Browser(url) => tauri_plugin_opener::open_url(url, None::<&str>)?,
         }
         if takeover {
             active.taken = true;

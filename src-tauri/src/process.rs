@@ -477,30 +477,27 @@ pub fn which(exe: &str) -> Option<PathBuf> {
         .cloned()
 }
 
-/// 探测 `--version`，供界面的连通性自检。prefix 为 npx 之类的中转参数。
-pub async fn version_of(program: &Path, prefix: &[std::ffi::OsString]) -> Option<String> {
-    let out = version_output(program, prefix).await.ok()?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    text.lines()
-        .map(str::trim)
-        .find(|l| !l.is_empty())
-        .map(str::to_string)
-}
-
-pub async fn check_cli_version(program: &Path) -> Result<()> {
-    let out = version_output(program, &[]).await?;
+/// 探测本机 CLI 的 `--version`。仅在命令正常退出后报告版本探测成功。
+pub async fn version_of(program: &Path) -> Result<Option<String>> {
+    let out = version_output(program).await?;
     if !out.status.success() {
         return Err(anyhow!("CLI 无法完成 --version（退出状态：{}）", out.status));
     }
-    Ok(())
+    let text = String::from_utf8_lossy(&out.stdout);
+    Ok(text.lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .map(str::to_string))
 }
 
-async fn version_output(program: &Path, prefix: &[OsString]) -> Result<std::process::Output> {
-    let mut args: Vec<std::ffi::OsString> = prefix.to_vec();
-    args.push("--version".into());
+pub async fn check_cli_version(program: &Path) -> Result<()> {
+    version_of(program).await.map(|_| ())
+}
+
+async fn version_output(program: &Path) -> Result<std::process::Output> {
     let spec = CommandSpec {
         program: program.to_path_buf(),
-        args,
+        args: vec!["--version".into()],
         cwd: std::env::current_dir()?,
         stdin_data: None,
     };

@@ -94,7 +94,7 @@ export default function SettingsDialog({ limits, bypass, nativeClients, onSave, 
 
             {IS_TAURI && <Switch
               label="原生客户端接管"
-              description="支持的成员会在官方客户端中执行。接管后需手动交还群聊。"
+              description="Codex、Claude Code 和 Antigravity 支持查看及接管。DeepSeek 通过本机 dsh 的账号路由执行。"
               value={native}
               onChange={setNative}
             />}

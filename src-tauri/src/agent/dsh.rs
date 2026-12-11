@@ -1,52 +1,45 @@
 //! DeepSeek Harness 适配器：`dsh headless --json`，最终答复在
 //! NDJSON 的 `{"type":"final","text":...}` 事件里。
-//!
-//! 本机通常没全局装 dsh，所以优先用 node.exe 直接跑 npm 的 npx-cli.js，
-//! 绕开 .cmd 包装脚本的参数转义问题。
 
-use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::{fs, path::PathBuf};
 
-use anyhow::{anyhow, Result};
+use anyhow::{Context, Result, anyhow, bail};
 
 use super::{AgentAdapter, AgentRequest};
 use crate::config::AgentKind;
-use crate::process::{self, CommandSpec, RunOutput};
+use crate::process::{CommandSpec, RunOutput};
 
 pub struct Dsh {
-    /// 真正的可执行文件（node.exe 或 dsh.exe）
     pub program: PathBuf,
-    /// node 模式下 npx-cli.js 及其参数
-    pub prefix: Vec<OsString>,
 }
 
-impl Dsh {
-    pub fn resolve() -> Option<Self> {
-        if let Some(dsh) = process::which("dsh") {
-            return Some(Self { program: dsh, prefix: Vec::new() });
-        }
-        let node = process::which("node")?;
-        let npx_cli = Path::new(&node)
-            .parent()?
-            .join("node_modules")
-            .join("npm")
-            .join("bin")
-            .join("npx-cli.js");
-        if !npx_cli.exists() {
-            return None;
-        }
-        Some(Self {
-            program: node,
-            prefix: vec![
-                npx_cli.into_os_string(),
-                "--yes".into(),
-                // 默认 registry 在国内常常几十秒才响应，npx 会看起来像卡死
-                "--registry".into(),
-                "https://registry.npmmirror.com".into(),
-                "@deepseek-ai/dsh".into(),
-            ],
-        })
+// The bundled headless profile disables stored authentication by default.
+// Select the official account provider in a per-launch overlay.
+const ACCOUNT_ROUTE_PATCH: &str = "\
+- id: credentials\n  disabled: false\n\
+- id: authorization\n  disabled: false\n\
+- id: deepseek-account\n  disabled: false\n\
+- id: llm-deepseek-account\n  disabled: false\n\
+- id: llm-deepseek\n  disabled: true\n\
+- id: agent-default-model\n  config:\n    provider: deepseek-account\n    model: deepseek-flash\n";
+
+fn account_route_patch() -> Result<PathBuf> {
+    let dir = std::env::temp_dir().join("agent-group-dsh");
+    fs::create_dir_all(&dir).context("无法创建 DeepSeek CLI 配置临时目录")?;
+    let path = dir.join("account-route.yml");
+    if fs::read(&path).is_ok_and(|bytes| bytes == ACCOUNT_ROUTE_PATCH.as_bytes()) {
+        return Ok(path);
     }
+
+    let temporary = dir.join(format!("{}.tmp", uuid::Uuid::new_v4()));
+    fs::write(&temporary, ACCOUNT_ROUTE_PATCH).context("无法写入 DeepSeek 账号路由配置")?;
+    if let Err(error) = fs::rename(&temporary, &path) {
+        let _ = fs::remove_file(&temporary);
+        if !fs::read(&path).is_ok_and(|bytes| bytes == ACCOUNT_ROUTE_PATCH.as_bytes()) {
+            return Err(error).context("无法保存 DeepSeek 账号路由配置");
+        }
+    }
+    Ok(path)
 }
 
 impl AgentAdapter for Dsh {
@@ -55,19 +48,37 @@ impl AgentAdapter for Dsh {
     }
 
     fn build(&self, req: &AgentRequest) -> Result<CommandSpec> {
-        let mut args: Vec<OsString> = self.prefix.clone();
-        args.push("headless".into());
-        args.push("--json".into());
-        args.push("--approval-policy".into());
-        args.push("never".into());
-        args.push("--permission-mode".into());
-        args.push(if req.bypass { "danger-full-access" } else { "workspace-write" }.into());
-        if let Some(model) = &req.model {
-            args.push("--model".into());
-            args.push(model.clone().into());
+        if req
+            .model
+            .as_deref()
+            .is_some_and(|model| !matches!(model.trim(), "" | "deepseek-flash"))
+        {
+            bail!("DeepSeek 当前使用账号路由的 deepseek-flash。请清除该群成员的模型覆盖后重试。");
         }
-        // `-` 表示从 stdin 读任务，避免 .cmd/cmd.exe 承载长参数
-        args.push("-".into());
+        let mode = if req.bypass {
+            "danger-full-access"
+        } else {
+            "workspace-write"
+        };
+        // The lone `-` reads the task from stdin, including for Windows .cmd launchers.
+        let patch = account_route_patch()?;
+        let args = ["--profile", "headless", "--patch"]
+            .into_iter()
+            .map(Into::into)
+            .chain([patch.into_os_string()])
+            .chain(
+                [
+                    "--json",
+                    "--approval-policy",
+                    "never",
+                    "--permission-mode",
+                    mode,
+                    "-",
+                ]
+                .into_iter()
+                .map(Into::into),
+            )
+            .collect();
 
         Ok(CommandSpec {
             program: self.program.clone(),
@@ -91,6 +102,17 @@ impl AgentAdapter for Dsh {
             };
             match event.get("type").and_then(|v| v.as_str()) {
                 Some("final") => {
+                    if let Some(kind) = event
+                        .pointer("/reason/kind")
+                        .and_then(|value| value.as_str())
+                        && kind != "completed"
+                    {
+                        let detail = event
+                            .pointer("/reason/error/message")
+                            .and_then(|value| value.as_str())
+                            .unwrap_or(kind);
+                        bail!("dsh 任务失败：{}", tail(detail, 500));
+                    }
                     if let Some(text) = event.get("text").and_then(|v| v.as_str()) {
                         final_text = Some(text.to_string());
                     }
@@ -134,7 +156,9 @@ mod tests {
     use std::time::Duration;
 
     fn dsh() -> Dsh {
-        Dsh { program: PathBuf::from("node.exe"), prefix: Vec::new() }
+        Dsh {
+            program: PathBuf::from("dsh.cmd"),
+        }
     }
 
     fn out(stdout: &str) -> RunOutput {
@@ -164,7 +188,25 @@ mod tests {
     #[test]
     fn surfaces_error_event() {
         let jsonl = r#"{"type":"error","message":"model not configured"}"#;
-        assert!(dsh().extract_final(&out(jsonl)).unwrap_err().to_string().contains("model not configured"));
+        assert!(
+            dsh()
+                .extract_final(&out(jsonl))
+                .unwrap_err()
+                .to_string()
+                .contains("model not configured")
+        );
+    }
+
+    #[test]
+    fn surfaces_failed_final_event() {
+        let jsonl = r#"{"type":"final","text":"","reason":{"kind":"error","error":{"message":"no API key for provider route"}}}"#;
+        assert!(
+            dsh()
+                .extract_final(&out(jsonl))
+                .unwrap_err()
+                .to_string()
+                .contains("no API key")
+        );
     }
 
     #[test]
@@ -184,10 +226,19 @@ mod tests {
             .map(|a| a.to_string_lossy().to_string())
             .collect::<Vec<_>>()
             .join(" ");
-        assert!(joined.contains("headless --json"));
+        assert_eq!(spec.program, PathBuf::from("dsh.cmd"));
+        assert!(joined.starts_with("--profile headless --patch"));
+        let patch = fs::read_to_string(PathBuf::from(&spec.args[3])).unwrap();
+        assert!(patch.contains("provider: deepseek-account"));
+        assert!(patch.contains("- id: llm-deepseek\n  disabled: true"));
         assert!(joined.contains("--approval-policy never"));
         assert!(joined.contains("--permission-mode workspace-write"));
         assert!(joined.ends_with(" -"));
         assert_eq!(spec.stdin_data.as_deref(), Some("do it"));
+        let unsupported = AgentRequest {
+            model: Some("a-model".into()),
+            ..req
+        };
+        assert!(dsh().build(&unsupported).is_err());
     }
 }

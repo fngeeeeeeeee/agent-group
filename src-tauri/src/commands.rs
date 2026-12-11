@@ -6,7 +6,7 @@ use std::time::Duration;
 use serde::Serialize;
 use tauri::{AppHandle, State};
 
-use crate::agent::{self, dsh, AgentRequest};
+use crate::agent::{self, AgentRequest};
 use crate::board::{self, TaskBoard};
 use crate::config::{self, AgentKind, Config};
 use crate::history::{self, HistoryView};
@@ -33,35 +33,14 @@ pub async fn detect_clis() -> Vec<CliStatus> {
     let mut out = Vec::with_capacity(ALL_KINDS.len());
 
     for kind in ALL_KINDS {
-        let mut prefix = Vec::new();
-        let program = match kind {
-            AgentKind::Dsh => match dsh::Dsh::resolve() {
-                Some(d) => {
-                    prefix = d.prefix;
-                    Some(d.program)
-                }
-                None => None,
-            },
-            _ => process::which(kind.exe_name()),
-        };
+        let program = process::which(kind.exe_name());
 
         let (version, detail, ok) = match &program {
-            None => (
-                None,
-                if kind == AgentKind::Dsh {
-                    "未找到 dsh，也没找到 node/npx".to_string()
-                } else {
-                    format!("PATH 里没有 {}", kind.exe_name())
-                },
-                false,
-            ),
-            Some(path) => match process::version_of(path, &prefix).await {
-                Some(v) => (Some(v.clone()), v, true),
-                None => (
-                    None,
-                    format!("{} 能启动但没输出 --version", path.display()),
-                    true,
-                ),
+            None => (None, agent::missing_cli(kind), false),
+            Some(path) => match process::version_of(path).await {
+                Ok(Some(version)) => (Some(version.clone()), version, true),
+                Ok(None) => (None, "版本检查通过，CLI 未输出版本号".into(), true),
+                Err(error) => (None, format!("版本检查失败：{error:#}"), false),
             },
         };
 

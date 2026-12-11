@@ -610,6 +610,8 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
         };
 
         let log = ws.new_run_log(&current);
+        // DeepSeek runs through the installed CLI. Desktop takeover is a separate integration.
+        let native_call = (job.native_clients && kind != AgentKind::Dsh) || recovered_claude.is_some();
         let mut submitted = false;
         let result = if let Some(reply) = recovered_reply.take() {
             Ok((reply, "原生客户端 · 重启后交还".into()))
@@ -640,7 +642,7 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
                     state: "running",
                 },
             );
-            if job.native_clients || recovered_claude.is_some() {
+            if native_call {
                 let announce = |session: Option<native::View>| {
                     let reply = handle.native.pending_reply();
                     let claude_resume = if reply.is_none() { handle.native.claude_resume() } else { None };
@@ -663,8 +665,7 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
                         &handle.cancel, announce, &mut submitted).await,
                     AgentKind::Agy => native::agy::run(&cmd.program, &req, &log, &handle.native, calls + 1,
                         &handle.cancel, announce, &mut submitted).await,
-                    AgentKind::Dsh => native::dsh::run(&cmd, &req, &log, &handle.native, calls + 1,
-                        &handle.cancel, announce, &mut submitted).await,
+                    AgentKind::Dsh => Err(anyhow::anyhow!("DeepSeek 的桌面接管尚未接入")),
                 }};
                 handle.native.clear();
                 sink.emit(GroupEvent::Native { group_id: gid.clone(), session: None, continuation: None });
@@ -707,7 +708,7 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
         let (answer, meta) = match result {
             Ok(reply) => reply,
             Err(error) => {
-                fail(format!("{current} 运行失败：{error:#}\n\n日志：{}", log.display()), calls, (job.native_clients && submitted) || resuming);
+                fail(format!("{current} 运行失败：{error:#}\n\n日志：{}", log.display()), calls, (native_call && submitted) || resuming);
                 return;
             }
         };
@@ -952,6 +953,30 @@ mod tests {
             paused: Arc::new(AtomicBool::new(paused)),
             native: Arc::default(),
             parallel_retry: Arc::default(),
+        }
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn deepseek_uses_the_local_cli_with_or_without_native_takeover() {
+        let root = scratch("local-dsh");
+        let program = root.join("dsh.cmd");
+        std::fs::write(&program, concat!(
+            "@echo off\r\nif not \"%~1\"==\"--profile\" exit /b 7\r\nif not \"%~2\"==\"headless\" exit /b 7\r\nif not \"%~3\"==\"--patch\" exit /b 7\r\nif not exist \"%~4\" exit /b 8\r\n",
+            r#"echo {"type":"final","text":"@done DSH_LOCAL_OK","reason":{"kind":"completed"}}"#, "\r\n",
+        )).unwrap();
+        let mut member = spec("DeepSeek", AgentKind::Dsh, true);
+        member.cli_path = Some(program.to_string_lossy().into_owned());
+        let mut job = job(vec![member]);
+        job.workspace = root.to_string_lossy().into_owned();
+        for enabled in [false, true] {
+            job.native_clients = enabled;
+            let sink = test_sink();
+            run(sink.clone(), job.clone(), handle(false, false), None).await;
+            let events = events_of(&sink);
+            assert_eq!(states_of(&events).last(), Some(&SessionState::Done));
+            assert_eq!(answers_of(&events), vec![("DeepSeek".into(), "@done DSH_LOCAL_OK".into())]);
+            assert!(!events.iter().any(|event| matches!(event, GroupEvent::Native { .. })));
         }
     }
 

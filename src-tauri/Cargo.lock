@@ -15,7 +15,6 @@ dependencies = [
  "anyhow",
  "chrono",
  "futures-util",
- "reqwest",
  "serde",
  "serde_json",
  "tauri",

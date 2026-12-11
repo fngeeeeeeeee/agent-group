@@ -36,7 +36,7 @@ pub fn adapter_for(kind: AgentKind, program: PathBuf) -> Box<dyn AgentAdapter> {
         AgentKind::Claude => Box::new(claude::Claude { program }),
         AgentKind::Codex => Box::new(codex::Codex { program }),
         AgentKind::Agy => Box::new(agy::Agy { program }),
-        AgentKind::Dsh => Box::new(dsh::Dsh { program, prefix: Vec::new() }),
+        AgentKind::Dsh => Box::new(dsh::Dsh { program }),
     }
 }
 
@@ -50,14 +50,16 @@ pub fn resolve_adapter(kind: AgentKind, override_path: Option<&str>) -> Result<B
         return Ok(adapter_for(kind, path));
     }
 
-    match kind {
-        AgentKind::Dsh => dsh::Dsh::resolve()
-            .map(|d| Box::new(d) as Box<dyn AgentAdapter>)
-            .ok_or_else(|| anyhow::anyhow!("找不到 dsh，也没找到 node/npx")),
-        _ => crate::process::which(kind.exe_name())
-            .map(|p| adapter_for(kind, p))
-            .ok_or_else(|| anyhow::anyhow!("找不到 {}，请确认已安装并在 PATH 里", kind.label())),
+    crate::process::which(kind.exe_name())
+        .map(|p| adapter_for(kind, p))
+        .ok_or_else(|| anyhow::anyhow!("{}", missing_cli(kind)))
+}
+
+pub(crate) fn missing_cli(kind: AgentKind) -> String {
+    if kind == AgentKind::Dsh {
+        return "找不到本机 dsh。请在 DeepSeek Harness 的应用菜单中启用「管理 dsh 命令」，或在群成员中手动选择 dsh 路径。".into();
     }
+    format!("找不到 {}，请确认已安装并在 PATH 里", kind.label())
 }
 
 /// 共享：CLI 完全不支持系统提示时，把群规拼到最前面。
