@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { IconChevronDown, IconTerminal } from "../ui/icons";
 import type { ChatMessage } from "../types";
 
 type Props = {
   messages: ChatMessage[];
+  resizeHandle: ReactNode;
 };
 
 const STORAGE_KEY = "agent-group.rundock";
@@ -16,7 +17,7 @@ function readCollapsed(): boolean {
   }
 }
 
-export default function RunDock({ messages }: Props) {
+export default function RunDock({ messages, resizeHandle }: Props) {
   const [collapsed, setCollapsed] = useState<boolean>(readCollapsed);
 
   useEffect(() => {
@@ -46,24 +47,13 @@ export default function RunDock({ messages }: Props) {
   const last = lines[lines.length - 1];
 
   return (
-    <section className="ag-rundock" data-collapsed={collapsed ? "true" : undefined}>
+    <section id="ag-runlog" className="ag-rundock" data-collapsed={collapsed ? "true" : undefined}>
+      {!collapsed && resizeHandle}
       <button
         type="button"
         className="ag-rundock-head"
         onClick={() => setCollapsed((v) => !v)}
         aria-expanded={!collapsed}
-        style={{
-          all: "unset",
-          display: "flex",
-          alignItems: "center",
-          gap: "var(--spacing-2)",
-          height: 32,
-          padding: "0 var(--spacing-3)",
-          borderBottom: "1px solid var(--color-border)",
-          background: "var(--color-background-surface)",
-          cursor: "pointer",
-          boxSizing: "border-box",
-        }}
       >
         <IconTerminal size={13} />
         <span style={{ fontSize: "var(--font-size-xs)" }}>运行记录</span>

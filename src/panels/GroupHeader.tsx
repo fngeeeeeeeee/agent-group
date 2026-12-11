@@ -66,16 +66,16 @@ export default function GroupHeader({
         {leader ? ` · ${AGENTS[leader].name} 是 Leader` : ""}
       </span>
 
-      <span className="ag-topbar-spacer" />
-
-      <Button
-        label={group.workspace || "选择工作文件夹"}
-        variant="ghost"
-        size="sm"
-        icon={<IconFolder size={14} />}
-        onClick={onPickWorkspace}
-        tooltip={group.workspace ? "换这个群的工作文件夹" : "这个群的所有 agent 都在这里干活"}
-      />
+      <div className="ag-grouphead-workspace">
+        <Button
+          label={group.workspace || "选择工作文件夹"}
+          variant="ghost"
+          size="sm"
+          icon={<IconFolder size={14} />}
+          onClick={onPickWorkspace}
+          tooltip={group.workspace || "这个群的所有 agent 都在这里干活"}
+        />
+      </div>
 
       <Button
         label="成员"

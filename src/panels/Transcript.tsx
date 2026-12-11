@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useLayoutEffect, useRef, type CSSProperties } from "react";
 import { AGENTS } from "../types";
 import type { AgentKind, ChatMessage, SessionState } from "../types";
 
@@ -10,115 +10,89 @@ type Props = {
 };
 
 export default function Transcript({ messages, session, running, ready }: Props) {
-  const endRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const atBottom = useRef(true);
 
-  useEffect(() => {
-    endRef.current?.scrollIntoView({ block: "end" });
+  useLayoutEffect(() => {
+    const transcript = scrollRef.current;
+    if (transcript) transcript.scrollTop = transcript.scrollHeight;
+    atBottom.current = true;
   }, [messages.length, session, running]);
 
+  useLayoutEffect(() => {
+    const transcript = scrollRef.current;
+    const content = contentRef.current;
+    if (!transcript || !content) return;
+    const observer = new ResizeObserver(() => {
+      if (atBottom.current) transcript.scrollTop = transcript.scrollHeight;
+    });
+    observer.observe(transcript);
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, []);
+
   return (
-    <div className="ag-transcript">
-      {messages.length === 0 && <Blank ready={ready} />}
-
-      {messages.map((m) => {
-        const time = new Date(m.ts).toLocaleTimeString("zh-CN", {
-          hour: "2-digit",
-          minute: "2-digit",
-          second: "2-digit",
-          hour12: false,
-        });
-
-        if (m.kind === "system") {
-          return (
-            <div
-              key={m.id}
-              className="ag-sysmsg"
-              style={m.error ? { color: "var(--color-text-error)" } : undefined}
-            >
-              <span>{m.text}</span>
-            </div>
-          );
-        }
-
-        const color = m.agent ? AGENTS[m.agent].color : "var(--color-text-secondary)";
-
-        return (
-          <article
-            key={m.id}
-            className="ag-msg"
-            data-msg-id={m.id}
-            data-error={m.error ? "true" : undefined}
-          >
-            <span
-              aria-hidden="true"
-              style={{
-                marginTop: 6,
-                width: 9,
-                height: 9,
-                borderRadius: "var(--radius-full)",
-                background: color,
-              }}
-            />
-            <div style={{ minWidth: 0 }}>
-              <header className="ag-msg-head">
-                <span style={{ fontWeight: "var(--font-weight-semibold)" }}>{m.from}</span>
-                {m.role === "leader" && (
-                  <span
-                    style={{
-                      fontFamily: "var(--font-family-code)",
-                      fontSize: "var(--font-size-xs)",
-                      color: "var(--color-info)",
-                      border: "1px solid var(--color-border)",
-                      borderRadius: "var(--radius-full)",
-                      padding: "0 6px",
-                      lineHeight: 1.6,
-                    }}
-                  >
-                    leader
-                  </span>
-                )}
-                <time
-                  style={{
-                    marginLeft: "auto",
-                    fontFamily: "var(--font-family-code)",
-                    fontSize: "var(--font-size-xs)",
-                    color: "var(--color-text-secondary)",
-                    fontVariantNumeric: "tabular-nums",
-                  }}
-                >
-                  {time}
-                </time>
-              </header>
-              <div className="ag-msg-text" style={{ marginTop: 2 }}>
-                <Body text={m.text} />
-              </div>
-              {m.meta && (
-                <div
-                  style={{
-                    marginTop: "var(--spacing-1)",
-                    fontFamily: "var(--font-family-code)",
-                    fontSize: "var(--font-size-xs)",
-                    color: "var(--color-text-secondary)",
-                  }}
-                >
-                  {m.meta}
-                </div>
-              )}
-            </div>
-          </article>
-        );
-      })}
-
-      {session === "running" && (
-        <div className="ag-sysmsg" style={{ color: "var(--color-info)" }}>
-          <span>
-            {running ? `正在等 ${AGENTS[running].name} 回话` : "正在等 Leader 决定下一位"}
-          </span>
-        </div>
-      )}
-
-      <div ref={endRef} />
+    <div
+      className="ag-transcript"
+      ref={scrollRef}
+      onScroll={({ currentTarget }) => {
+        atBottom.current = currentTarget.scrollHeight - currentTarget.clientHeight - currentTarget.scrollTop <= 4;
+      }}
+    >
+      <div className="ag-transcript-content" ref={contentRef}>
+        {messages.length === 0 && <Blank ready={ready} />}
+        {messages.map((message) => <Message key={message.id} message={message} />)}
+        {session === "running" && (
+          <div className="ag-sysmsg" style={{ color: "var(--color-info)" }}>
+            <span>
+              {running ? `正在等 ${AGENTS[running].name} 回话` : "正在等 Leader 决定下一位"}
+            </span>
+          </div>
+        )}
+      </div>
     </div>
+  );
+}
+
+function Message({ message }: { message: ChatMessage }) {
+  if (message.kind === "system") {
+    return (
+      <div className="ag-sysmsg" data-error={message.error || undefined}>
+        <span>{message.text}</span>
+      </div>
+    );
+  }
+
+  const agent = message.agent
+    ? AGENTS[message.agent]
+    : Object.values(AGENTS).find(({ name, cli }) => name === message.from || cli === message.from);
+  const style = agent ? ({ "--ag-sender-color": agent.color } as CSSProperties) : undefined;
+  const timestamp = new Date(message.ts);
+
+  return (
+    <article
+      className="ag-msg"
+      data-msg-id={message.id}
+      data-kind={message.kind}
+      data-error={message.error || undefined}
+      style={style}
+    >
+      <header className="ag-msg-head">
+        <span className="ag-msg-name">{message.from}</span>
+        {message.role === "leader" && <span className="ag-pill">Leader</span>}
+        <time>
+          {timestamp.toLocaleTimeString("zh-CN", {
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit",
+            hour12: false,
+          })}
+        </time>
+      </header>
+      <div className="ag-msg-text"><Body text={message.text} /></div>
+      {message.meta && <div className="ag-msg-meta">{message.meta}</div>}
+    </article>
   );
 }
 

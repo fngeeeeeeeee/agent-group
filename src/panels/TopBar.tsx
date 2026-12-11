@@ -1,12 +1,14 @@
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import { useThemeMode } from "../ui/ThemeRoot";
-import { IconMoon, IconRefresh, IconSettings, IconSun } from "../ui/icons";
+import { IconBoard, IconMoon, IconRefresh, IconSettings, IconSun } from "../ui/icons";
 
 type Props = {
   detecting: boolean;
   calls: number;
   maxCalls: number;
+  boardVisible: boolean;
+  onToggleBoard: () => void;
   onDetect: () => void;
   onSettings: () => void;
 };
@@ -15,6 +17,8 @@ export default function TopBar({
   detecting,
   calls,
   maxCalls,
+  boardVisible,
+  onToggleBoard,
   onDetect,
   onSettings,
 }: Props) {
@@ -38,10 +42,12 @@ export default function TopBar({
 
       <span className="ag-topbar-spacer" />
 
-      <Badge
-        variant={calls >= maxCalls ? "warning" : "neutral"}
-        label={`调用 ${calls}/${maxCalls}`}
-      />
+      <span className="ag-topbar-usage">
+        <Badge
+          variant={calls >= maxCalls ? "warning" : "neutral"}
+          label={`调用 ${calls}/${maxCalls}`}
+        />
+      </span>
 
       <Button
         label={detecting ? "检测中…" : "检测 CLI"}
@@ -52,6 +58,19 @@ export default function TopBar({
         isDisabled={detecting}
         onClick={onDetect}
       />
+
+      <button
+        id="ag-board-toggle"
+        type="button"
+        className="ag-iconbtn ag-board-toggle"
+        aria-label="任务板"
+        title={boardVisible ? "收起任务板" : "展开任务板"}
+        aria-controls="ag-board"
+        aria-expanded={boardVisible}
+        onClick={onToggleBoard}
+      >
+        <IconBoard size={16} />
+      </button>
 
       <Button
         label={mode === "dark" ? "切到浅色" : "切到深色"}

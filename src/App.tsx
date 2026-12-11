@@ -69,15 +69,17 @@ export default function App() {
   return (
     <>
       <Shell
-        top={
+        top={(boardVisible, toggleBoard) => (
           <TopBar
             detecting={g.detecting}
             calls={a?.usage.calls ?? 0}
             maxCalls={g.limits.max_calls}
+            boardVisible={boardVisible}
+            onToggleBoard={toggleBoard}
             onDetect={() => void g.detect()}
             onSettings={() => setSettings(true)}
           />
-        }
+        )}
         left={
           <GroupList
             groups={g.groups}
@@ -101,6 +103,7 @@ export default function App() {
                 onDelete={() => g.deleteGroup(a.id)}
               />
               <Transcript
+                key={`transcript-${a.id}`}
                 messages={a.messages}
                 session={a.session}
                 running={running}
@@ -157,7 +160,7 @@ export default function App() {
             )}
           </>
         }
-        dock={<RunDock messages={a?.messages ?? []} />}
+        dock={(resizeHandle) => <RunDock messages={a?.messages ?? []} resizeHandle={resizeHandle} />}
       />
 
       {creating && (
