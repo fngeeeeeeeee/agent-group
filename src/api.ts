@@ -73,6 +73,22 @@ export function resumeChat(groupId: string): Promise<void> {
   return invoke<void>("resume_chat", { groupId });
 }
 
+export function openNativeChat(groupId: string, sessionId: string, takeover: boolean): Promise<void> {
+  return invoke<void>("open_native_chat", { groupId, sessionId, takeover });
+}
+
+export function handbackNativeChat(groupId: string, sessionId: string, turnId: string): Promise<void> {
+  return invoke<void>("handback_native_chat", { groupId, sessionId, turnId });
+}
+
+export function recoverNativeChat(request: ChatRetry, sessionId: string, turnId: string): Promise<void> {
+  return invoke<void>("recover_native_chat", { request, sessionId, turnId });
+}
+
+export function endNativeFailure(groupId: string): Promise<void> {
+  return invoke<void>("end_native_failure", { groupId });
+}
+
 export function stopChat(groupId: string): Promise<void> {
   return invoke<void>("stop_chat", { groupId });
 }

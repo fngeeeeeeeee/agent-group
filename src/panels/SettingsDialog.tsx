@@ -4,16 +4,18 @@ import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { Layout } from "@astryxdesign/core/Layout";
 import { NumberInput } from "@astryxdesign/core/NumberInput";
 import { Switch } from "@astryxdesign/core/Switch";
+import { IS_TAURI } from "../api";
 import type { Limits } from "../types";
 
 type Props = {
   limits: Limits;
   bypass: boolean;
-  onSave: (limits: Limits, bypass: boolean) => void;
+  nativeClients: boolean;
+  onSave: (limits: Limits, bypass: boolean, nativeClients: boolean) => void;
   onClose: () => void;
 };
 
-export default function SettingsDialog({ limits, bypass, onSave, onClose }: Props) {
+export default function SettingsDialog({ limits, bypass, nativeClients, onSave, onClose }: Props) {
   const [rounds, setRounds] = useState<number | null>(limits.max_rounds);
   const [calls, setCalls] = useState<number | null>(limits.max_calls);
   const [timeoutMin, setTimeoutMin] = useState<number | null>(
@@ -23,6 +25,7 @@ export default function SettingsDialog({ limits, bypass, onSave, onClose }: Prop
     Math.round(limits.max_duration_secs / 60),
   );
   const [open, setOpen] = useState(bypass);
+  const [native, setNative] = useState(nativeClients);
 
   const valid = [rounds, calls, timeoutMin, durationMin].every(
     (n) => n !== null && Number.isInteger(n) && n > 0,
@@ -38,6 +41,7 @@ export default function SettingsDialog({ limits, bypass, onSave, onClose }: Prop
         max_duration_secs: (durationMin as number) * 60,
       },
       open,
+      native,
     );
     onClose();
   }
@@ -87,6 +91,13 @@ export default function SettingsDialog({ limits, bypass, onSave, onClose }: Prop
               value={open}
               onChange={setOpen}
             />
+
+            {IS_TAURI && <Switch
+              label="原生客户端接管"
+              description="支持的成员会在官方客户端中执行。接管后需手动交还群聊。"
+              value={native}
+              onChange={setNative}
+            />}
 
             <p
               style={{

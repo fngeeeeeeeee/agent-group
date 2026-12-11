@@ -46,6 +46,7 @@ export type SessionState =
   | "done"
   | "stopped"
   | "error"
+  | "waiting_decision"
   | "interrupted";
 
 export type AgentRuntime = "idle" | "running" | "error" | "done";
@@ -114,6 +115,16 @@ export type Config = {
   active_group_id: string | null;
   limits: Limits;
   bypass_permissions: boolean;
+  native_clients?: boolean;
+};
+
+export type NativeSession = {
+  agent: AgentKind;
+  session_id: string;
+  turn_id: string;
+  call: number;
+  phase: "running" | "taken_over" | "ready";
+  label?: string;
 };
 
 // 桌面版从会话存档恢复消息和会话状态，从工作区读取任务板。
@@ -126,6 +137,8 @@ export type Group = {
   messages: ChatMessage[];
   session: SessionState;
   canRetry: boolean;
+  native?: NativeSession | null;
+  nativeArchived?: boolean;
   usage: Usage;
   board: TaskBoard;
   turn: TurnInfo | null;
@@ -145,6 +158,7 @@ export type RunOnceResult = {
 export type GroupHistory = {
   state: SessionState;
   can_retry: boolean;
+  pending_native?: NativeSession | null;
   messages: (Pick<ChatMessage, "kind" | "ts" | "from" | "text"> & {
     agent_id: AgentKind | null;
     role: Role | null;
@@ -167,6 +181,7 @@ export type ChatStart = {
   per_call_timeout_secs: number;
   max_duration_secs: number;
   bypass: boolean;
+  native_clients: boolean;
 };
 
 export type ChatRetry = Omit<ChatStart, "task">;
@@ -174,6 +189,7 @@ export type ChatRetry = Omit<ChatStart, "task">;
 // 编排器通过 agent-group:event 推来的事件，字段名与 Rust 侧一致
 export type GroupEvent =
   | { kind: "state"; group_id: string; state: SessionState; can_retry: boolean }
+  | { kind: "native"; group_id: string; session: NativeSession | null }
   | {
       kind: "message";
       group_id: string;

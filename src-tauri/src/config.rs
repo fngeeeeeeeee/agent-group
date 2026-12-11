@@ -89,6 +89,8 @@ pub struct Config {
     /// 是否给 CLI 放开最高权限；默认关闭，需界面二次确认
     #[serde(default)]
     pub bypass_permissions: bool,
+    #[serde(default)]
+    pub native_clients: bool,
     // 旧版单群格式：只读不写，load 时迁移成 groups[0]
     #[serde(rename = "workspace", default, skip_serializing)]
     legacy_workspace: Option<String>,

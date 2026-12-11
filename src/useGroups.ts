@@ -75,13 +75,14 @@ function toMemberConfigs(members: Record<AgentKind, MemberState>): MemberConfig[
   }));
 }
 
-function chatOptions(group: Group, limits: Limits, bypass: boolean): ChatRetry {
+function chatOptions(group: Group, limits: Limits, bypass: boolean, nativeClients: boolean): ChatRetry {
   return {
     group_id: group.id,
     workspace: group.workspace,
     members: toMemberConfigs(group.members),
     ...limits,
     bypass,
+    native_clients: nativeClients,
   };
 }
 
@@ -118,6 +119,8 @@ async function restoreGroup(gc: GroupConfig): Promise<Group> {
       messages,
       session: history.state,
       canRetry: history.can_retry,
+      native: history.pending_native,
+      nativeArchived: Boolean(history.pending_native),
       usage: {
         rounds: history.usage.rounds,
         calls: history.usage.calls,
@@ -148,6 +151,7 @@ export function useGroups() {
   const [clis, setClis] = useState<CliStatus[]>(() => (api.IS_TAURI ? [] : MOCK_CLIS));
   const [limits, setLimits] = useState<Limits>(DEFAULT_LIMITS);
   const [bypass, setBypass] = useState(false);
+  const [nativeClients, setNativeClients] = useState(false);
   const [detecting, setDetecting] = useState(false);
   const [hydrated, setHydrated] = useState(!api.IS_TAURI);
   const [bootError, setBootError] = useState<string | null>(null);
@@ -234,6 +238,9 @@ export function useGroups() {
           case "state":
             patch(e.group_id, () => ({ session: e.state, canRetry: e.can_retry }));
             break;
+          case "native":
+            patch(e.group_id, () => ({ native: e.session, nativeArchived: false }));
+            break;
           case "message":
             em.message({
               ts: Date.now(),
@@ -289,6 +296,7 @@ export function useGroups() {
         const cfg = await api.loadConfig();
         if (cfg.limits) setLimits({ ...DEFAULT_LIMITS, ...cfg.limits });
         setBypass(Boolean(cfg.bypass_permissions));
+        setNativeClients(Boolean(cfg.native_clients));
         restored = await Promise.all((cfg.groups ?? []).map(restoreGroup));
         wanted = cfg.active_group_id;
       } catch (e) {
@@ -320,8 +328,9 @@ export function useGroups() {
         active_group_id: activeId,
         limits,
         bypass_permissions: bypass,
+        native_clients: nativeClients,
       }),
-    [groups, activeId, limits, bypass],
+    [groups, activeId, limits, bypass, nativeClients],
   );
 
   const saveWarned = useRef(false);
@@ -565,7 +574,7 @@ export function useGroups() {
       if (!text) return;
       const snap = groupsRef.current.find((g) => g.id === gid);
       if (!snap) return;
-      if (api.IS_TAURI && (snap.session === "running" || snap.session === "paused")) return;
+      if (api.IS_TAURI && (snap.session === "running" || snap.session === "paused" || snap.session === "waiting_decision" || snap.nativeArchived)) return;
 
       patch(gid, () => ({ draft: "" }));
       pushMsg(gid, { kind: "user", from: "你", text });
@@ -612,7 +621,7 @@ export function useGroups() {
         runtime: { ...idleRuntime(), [lead]: "running" },
       }));
       try {
-        await api.startChat({ ...chatOptions(snap, limits, bypass), task: text });
+        await api.startChat({ ...chatOptions(snap, limits, bypass, nativeClients), task: text });
       } catch (e) {
         say(gid, `启动会话失败：${String(e)}`, true);
         patch(gid, () => ({
@@ -624,23 +633,23 @@ export function useGroups() {
         }));
       }
     },
-    [bypass, emitFor, limits, patch, pushMsg, say],
+    [bypass, emitFor, limits, nativeClients, patch, pushMsg, say],
   );
 
   const retry = useCallback(
     async (gid: string) => {
       const group = groupsRef.current.find((g) => g.id === gid);
-      if (!api.IS_TAURI || group?.session !== "error" || !group.canRetry) return;
+      if (!api.IS_TAURI || !group || (group.session !== "error" && group.session !== "waiting_decision") || !group.canRetry) return;
 
       patch(gid, () => ({ session: "running", canRetry: false }));
       try {
-        await api.retryChat(chatOptions(group, limits, bypass));
+        await api.retryChat(chatOptions(group, limits, bypass, nativeClients));
       } catch (e) {
         say(gid, `无法重试：${String(e)}`, true);
-        patch(gid, () => ({ session: "error", canRetry: true }));
+        patch(gid, () => ({ session: group.session, canRetry: true }));
       }
     },
-    [bypass, limits, patch, say],
+    [bypass, limits, nativeClients, patch, say],
   );
 
   const pause = useCallback(
@@ -685,6 +694,11 @@ export function useGroups() {
   const stop = useCallback(
     (gid: string) => {
       const g = groupsRef.current.find((x) => x.id === gid);
+      if (api.IS_TAURI && g?.session === "waiting_decision") {
+        void api.endNativeFailure(gid).then(() => patch(gid, () => ({ session: "stopped", canRetry: false })))
+          .catch((error) => say(gid, String(error), true));
+        return;
+      }
       if (!g || (g.session !== "running" && g.session !== "paused")) return;
       if (api.IS_TAURI) {
         void api.stopChat(gid).catch((e) => say(gid, `终止失败：${String(e)}`, true));
@@ -693,13 +707,31 @@ export function useGroups() {
       const ctl = ctlRefs.current.get(gid);
       if (ctl) ctl.stopped = true;
     },
-    [say],
+    [patch, say],
   );
 
-  const saveSettings = useCallback((nextLimits: Limits, nextBypass: boolean) => {
+  const saveSettings = useCallback((nextLimits: Limits, nextBypass: boolean, nextNativeClients: boolean) => {
     setLimits(nextLimits);
     setBypass(nextBypass);
+    setNativeClients(nextNativeClients);
   }, []);
+
+  function controlNative(gid: string, action: "view" | "takeover" | "handback") {
+    const group = groupsRef.current.find((group) => group.id === gid);
+    const session = group?.native;
+    if (!session) return;
+    if (group.nativeArchived) {
+      if (action !== "handback") return;
+      void api.recoverNativeChat(chatOptions(group, limits, bypass, nativeClients), session.session_id, session.turn_id)
+        .then(() => patch(gid, (current) => current.nativeArchived ? { native: null, nativeArchived: false } : {}))
+        .catch((error) => say(gid, String(error), true));
+      return;
+    }
+    const operation = action === "handback"
+      ? api.handbackNativeChat(gid, session.session_id, session.turn_id)
+      : api.openNativeChat(gid, session.session_id, action === "takeover");
+    void operation.catch((error) => say(gid, String(error), true));
+  }
 
   const title = active ? groupName(active) : "";
 
@@ -711,6 +743,8 @@ export function useGroups() {
     activeTitle: title,
     limits,
     bypass,
+    nativeClients,
+    controlNative,
     detecting,
     hydrated,
     bootError,

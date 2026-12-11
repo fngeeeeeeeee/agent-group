@@ -911,9 +911,26 @@ button.ag-agent-main:disabled {
   padding: 0 var(--spacing-3);
   border-bottom: 1px solid var(--color-border);
   background: var(--color-background-surface);
-  flex: 0 0 auto;
+  flex: 1 1 auto;
+  min-width: 0;
   box-sizing: border-box;
   cursor: pointer;
+}
+
+.ag-rundock-bar {
+  display: flex;
+  flex-shrink: 0;
+  background: var(--color-background-surface);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.ag-native-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  padding-inline: var(--spacing-2);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
 }
 
 .ag-rundock-body {

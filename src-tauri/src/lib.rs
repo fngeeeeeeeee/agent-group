@@ -10,6 +10,26 @@ pub mod commands;
 pub mod config;
 mod history;
 pub mod mention;
+mod native;
+
+pub fn native_hook() -> Option<i32> {
+    let mut args = std::env::args_os().skip(1);
+    match args.next()?.to_str()? {
+        "--native-hook" => {
+            let Some(mut id) = args.next().and_then(|arg| arg.into_string().ok()) else { return Some(1) };
+            if id == "agy" {
+                let Ok(run_id) = std::env::var("AGENT_GROUP_AGY_RUN_ID") else { return Some(0) };
+                id = run_id;
+            }
+            Some(if native::bridge::hook(&id).is_ok() { 0 } else { 1 })
+        }
+        "--native-focus" => {
+            let pid = args.next()?.to_str()?.parse().ok()?;
+            Some(i32::from(!process::focus_console(pid)))
+        }
+        _ => None,
+    }
+}
 pub mod orchestrator;
 pub mod process;
 pub mod prompt;
@@ -86,6 +106,10 @@ pub fn run() {
             commands::pause_chat,
             commands::resume_chat,
             commands::stop_chat,
+            commands::open_native_chat,
+            commands::handback_native_chat,
+            commands::recover_native_chat,
+            commands::end_native_failure,
             commands::run_once,
         ])
         .run(tauri::generate_context!());

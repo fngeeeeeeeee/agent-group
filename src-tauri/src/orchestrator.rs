@@ -14,6 +14,7 @@ use crate::agent::{self, AgentRequest};
 use crate::config::{AgentKind, Limits};
 use crate::history::{Recorder, SessionState};
 use crate::mention::{self, RouteReason};
+use crate::native;
 use crate::process;
 use crate::prompt;
 use crate::workspace::Workspace;
@@ -43,6 +44,8 @@ pub struct ChatStart {
     pub max_duration_secs: u64,
     #[serde(default)]
     pub bypass: bool,
+    #[serde(default)]
+    pub native_clients: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -53,6 +56,8 @@ pub struct ChatRetry {
     #[serde(flatten)]
     pub limits: Limits,
     pub bypass: bool,
+    #[serde(default)]
+    pub native_clients: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -69,6 +74,10 @@ struct RetryCall {
     rounds: u32,
     calls: u32,
     elapsed: Duration,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    completed_reply: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    claude_resume: Option<native::ClaudeResume>,
 }
 
 impl RetryCheckpoint {
@@ -89,13 +98,14 @@ impl RetryCheckpoint {
         self.job.per_call_timeout_secs = request.limits.per_call_timeout_secs;
         self.job.max_duration_secs = request.limits.max_duration_secs;
         self.job.bypass = request.bypass;
+        self.job.native_clients = request.native_clients;
         validate(&self.job)?;
         if !self.job.members.iter().any(|m| m.cli == self.call.agent) {
             return Err("存档里找不到需要重试的成员".into());
         }
-        if self.call.calls >= self.job.max_calls
+        if self.call.completed_reply.is_none() && self.call.claude_resume.is_none() && (self.call.calls >= self.job.max_calls
             || self.call.rounds > self.job.max_rounds
-            || self.call.elapsed >= Duration::from_secs(self.job.max_duration_secs)
+            || self.call.elapsed >= Duration::from_secs(self.job.max_duration_secs))
         {
             return Err("重试需要剩余的调用、轮次和时间额度，可在「限额与权限」中调整".into());
         }
@@ -146,12 +156,19 @@ pub enum GroupEvent {
         group_id: String,
         board: crate::board::TaskBoard,
     },
+    Native {
+        group_id: String,
+        session: Option<native::View>,
+        #[serde(skip)]
+        continuation: Option<Box<RetryCheckpoint>>,
+    },
 }
 
 #[derive(Clone)]
 struct Handle {
     cancel: Arc<AtomicBool>,
     paused: Arc<AtomicBool>,
+    native: Arc<native::Control>,
 }
 
 /// 正在跑的群会话。一个群同时只允许一次会话。
@@ -169,6 +186,7 @@ impl Sessions {
         let h = Handle {
             cancel: Arc::new(AtomicBool::new(false)),
             paused: Arc::new(AtomicBool::new(false)),
+            native: Arc::default(),
         };
         map.insert(group_id.to_string(), h.clone());
         Ok(h)
@@ -194,6 +212,19 @@ impl Sessions {
                 h.cancel.store(true, Ordering::Relaxed);
             }
         }
+    }
+
+    fn native_control(&self, group_id: &str) -> Result<Arc<native::Control>, String> {
+        let map = self.inner.lock().map_err(|_| "会话表锁定失败".to_string())?;
+        map.get(group_id).map(|h| h.native.clone()).ok_or_else(|| "这个群的原生会话未在运行".into())
+    }
+
+    pub fn open_native(&self, group_id: &str, session_id: &str, takeover: bool) -> Result<(), String> {
+        self.native_control(group_id)?.open(session_id, takeover).map_err(|error| format!("{error:#}"))
+    }
+
+    pub fn handback_native(&self, group_id: &str, session_id: &str, turn_id: &str) -> Result<(), String> {
+        self.native_control(group_id)?.handback(session_id, turn_id).map_err(|error| format!("{error:#}"))
     }
 
     fn set_paused(&self, group_id: &str, value: bool) -> Result<(), String> {
@@ -239,6 +270,28 @@ pub fn retry(app: AppHandle, sessions: Sessions, request: ChatRetry) -> Result<(
     };
     launch(app, sessions, checkpoint.job, handle, recorder, Some(checkpoint.call));
     Ok(())
+}
+
+pub fn recover_native(app: AppHandle, sessions: Sessions, request: ChatRetry, session_id: &str, turn_id: &str) -> Result<(), String> {
+    let gid = request.group_id.clone();
+    let handle = sessions.begin(&gid)?;
+    let prepared = (|| {
+        let (mut recorder, checkpoint) = Recorder::open_native_continuation(&gid, session_id, turn_id)
+            .map_err(|error| format!("{error:#}"))?;
+        let checkpoint = checkpoint.prepare(request)?;
+        recorder.begin_native_continuation().map_err(|error| format!("{error:#}"))?;
+        Ok::<_, String>((recorder, checkpoint))
+    })();
+    match prepared {
+        Ok((recorder, checkpoint)) => {
+            launch(app, sessions, checkpoint.job, handle, recorder, Some(checkpoint.call));
+            Ok(())
+        }
+        Err(error) => {
+            sessions.end(&gid);
+            Err(error)
+        }
+    }
 }
 
 fn launch(
@@ -332,10 +385,10 @@ fn set_state(sink: &Sink, gid: &str, state: SessionState) {
     });
 }
 
-fn set_retryable_failure(sink: &Sink, job: &ChatStart, call: RetryCall) {
+fn set_retryable_failure(sink: &Sink, job: &ChatStart, call: RetryCall, native_stopped: bool) {
     sink.emit(GroupEvent::State {
         group_id: job.group_id.clone(),
-        state: SessionState::Error,
+        state: if native_stopped { SessionState::WaitingDecision } else { SessionState::Error },
         can_retry: true,
         retry: Some(Box::new(RetryCheckpoint { job: job.clone(), call })),
     });
@@ -362,7 +415,7 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
     if let Err(e) = ws.ensure_layout(&job.task) {
         say(&sink, &gid, format!("无法准备工作区 .group 目录：{e}"), true);
         match retry {
-            Some(call) => set_retryable_failure(&sink, &job, call),
+            Some(call) => set_retryable_failure(&sink, &job, call, false),
             None => set_state(&sink, &gid, SessionState::Error),
         }
         return;
@@ -391,6 +444,8 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
 
     let t0 = Instant::now();
     let mut retrying = retry.is_some();
+    let mut recovered_reply = None;
+    let mut recovered_claude = None;
     let (mut rounds, mut calls, mut sender, mut message, mut current, previously_elapsed) =
         match retry {
             Some(call) => {
@@ -400,7 +455,15 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
                     return;
                 };
                 let name = member.name.clone();
-                say(&sink, &gid, format!("正在重试「{name}」的调用。"), false);
+                recovered_reply = call.completed_reply;
+                recovered_claude = call.claude_resume;
+                if recovered_reply.is_some() {
+                    say(&sink, &gid, format!("接收「{name}」上次原生会话的答复。"), false);
+                } else if recovered_claude.is_some() {
+                    say(&sink, &gid, "正在连接上次的 Claude 后台会话。", false);
+                } else {
+                    say(&sink, &gid, format!("正在重试「{name}」的调用。"), false);
+                }
                 (call.rounds, call.calls, call.sender, call.message, name, call.elapsed)
             }
             None => (0, 0, "你".into(), job.task.clone(), leader.clone(), Duration::ZERO),
@@ -436,7 +499,8 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
             set_state(&sink, &gid, SessionState::Stopped);
             return;
         }
-        if calls >= job.max_calls {
+        let resuming = recovered_reply.is_some() || recovered_claude.is_some();
+        if !resuming && calls >= job.max_calls {
             say(
                 &sink,
                 &gid,
@@ -446,7 +510,7 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
             set_state(&sink, &gid, SessionState::Stopped);
             return;
         }
-        if elapsed() >= Duration::from_secs(job.max_duration_secs) {
+        if !resuming && elapsed() >= Duration::from_secs(job.max_duration_secs) {
             say(
                 &sink,
                 &gid,
@@ -479,7 +543,7 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
             return;
         };
         let kind = spec.cli;
-        let fail = |text: String, calls| {
+        let fail = |text: String, calls, native_stopped| {
             say(&sink, &gid, text, true);
             set_retryable_failure(&sink, &job, RetryCall {
                 agent: kind,
@@ -488,9 +552,12 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
                 rounds,
                 calls,
                 elapsed: elapsed(),
-            });
+                completed_reply: None,
+                claude_resume: None,
+            }, native_stopped);
         };
 
+        let call_number = calls + u32::from(!resuming);
         emit(
             &sink,
             GroupEvent::Turn {
@@ -498,7 +565,7 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
                 from: kind,
                 to: None,
                 round: rounds,
-                call: calls + 1,
+                call: call_number,
                 reason: "thinking",
             },
         );
@@ -522,35 +589,76 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
             bypass: job.bypass,
         };
 
-        let adapter = match agent::resolve_adapter(kind, spec.cli_path.as_deref()) {
-            Ok(a) => a,
-            Err(e) => {
-                fail(format!("{current} 不可用：{e}"), calls);
-                return;
-            }
-        };
-        let cmd = match adapter.build(&req) {
-            Ok(c) => c,
-            Err(e) => {
-                fail(format!("{current} 的命令拼装失败：{e}"), calls);
-                return;
-            }
-        };
-        if let Err(e) = std::fs::create_dir_all(ws.runs_dir()) {
-            fail(format!("无法创建运行日志目录：{e}"), calls);
-            return;
-        }
         let log = ws.new_run_log(&current);
-
-        emit(
-            &sink,
-            GroupEvent::Agent {
-                group_id: gid.clone(),
-                agent: kind,
-                state: "running",
-            },
-        );
-        let out = process::run_with_cancel(&cmd, req.timeout, &log, Some(handle.cancel.clone())).await;
+        let mut submitted = false;
+        let result = if let Some(reply) = recovered_reply.take() {
+            Ok((reply, "原生客户端 · 重启后交还".into()))
+        } else {
+            let adapter = match agent::resolve_adapter(kind, spec.cli_path.as_deref()) {
+                Ok(a) => a,
+                Err(e) => {
+                    fail(format!("{current} 不可用：{e}"), calls, false);
+                    return;
+                }
+            };
+            let cmd = match adapter.build(&req) {
+                Ok(c) => c,
+                Err(e) => {
+                    fail(format!("{current} 的命令拼装失败：{e}"), calls, false);
+                    return;
+                }
+            };
+            if let Err(e) = std::fs::create_dir_all(ws.runs_dir()) {
+                fail(format!("无法创建运行日志目录：{e}"), calls, false);
+                return;
+            }
+            emit(
+                &sink,
+                GroupEvent::Agent {
+                    group_id: gid.clone(),
+                    agent: kind,
+                    state: "running",
+                },
+            );
+            if job.native_clients || recovered_claude.is_some() {
+                let announce = |session: Option<native::View>| {
+                    let reply = handle.native.pending_reply();
+                    let claude_resume = if reply.is_none() { handle.native.claude_resume() } else { None };
+                    let continuation = (reply.is_some() || claude_resume.is_some()).then(|| Box::new(RetryCheckpoint {
+                        job: job.clone(),
+                        call: RetryCall {
+                            agent: kind, sender: sender.clone(), message: message.clone(), rounds,
+                            calls: call_number, elapsed: elapsed(), completed_reply: reply, claude_resume,
+                        },
+                    }));
+                    sink.emit(GroupEvent::Native { group_id: gid.clone(), session, continuation });
+                };
+                let result = if let Some(source) = recovered_claude.take() {
+                    native::claude::resume(&cmd.program, source, &req, &log, &handle.native, call_number,
+                        &handle.cancel, announce).await
+                } else { match kind {
+                    AgentKind::Codex => native::codex::run(&cmd.program, &req, &log, &handle.native, calls + 1,
+                        &handle.cancel, announce, &mut submitted).await,
+                    AgentKind::Claude => native::claude::run(&cmd.program, &req, &log, &handle.native, calls + 1,
+                        &handle.cancel, announce, &mut submitted).await,
+                    AgentKind::Agy => native::agy::run(&cmd.program, &req, &log, &handle.native, calls + 1,
+                        &handle.cancel, announce, &mut submitted).await,
+                    AgentKind::Dsh => native::dsh::run(&cmd, &req, &log, &handle.native, calls + 1,
+                        &handle.cancel, announce, &mut submitted).await,
+                }};
+                handle.native.clear();
+                sink.emit(GroupEvent::Native { group_id: gid.clone(), session: None, continuation: None });
+                result.map(|reply| (reply.text, format!("{:.1}s · 原生客户端", reply.duration.as_secs_f64())))
+            } else {
+                match process::run_with_cancel(&cmd, req.timeout, &log, Some(handle.cancel.clone())).await {
+                    Ok(out) => {
+                        submitted = true;
+                        read_headless_reply(&*adapter, &out, &req)
+                    }
+                    Err(error) => Err(error),
+                }
+            }
+        };
         emit(
             &sink,
             GroupEvent::Agent {
@@ -560,15 +668,7 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
             },
         );
 
-        let out = match out {
-            Ok(o) => o,
-            Err(e) => {
-                fail(format!("{current} 运行失败：{e}\n\n日志：{}", log.display()), calls);
-                return;
-            }
-        };
-
-        calls += 1;
+        calls += u32::from(submitted);
         emit(
             &sink,
             GroupEvent::Usage {
@@ -579,27 +679,15 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
             },
         );
 
-        if out.cancelled {
+        if handle.cancel.load(Ordering::Relaxed) {
             say(&sink, &gid, "会话已终止，已经写进工作区的文件都保留着。", false);
             set_state(&sink, &gid, SessionState::Stopped);
             return;
         }
-        if out.timed_out {
-            fail(
-                format!("{current} 这次调用超过 {} 秒，已终止进程树。", job.per_call_timeout_secs),
-                calls,
-            );
-            return;
-        }
-
-        let answer = match adapter.extract_final(&out) {
-            Ok(t) if out.exit == Some(0) => t,
-            Ok(_) => {
-                fail(format!("{current} 运行失败（退出码 {:?}）\n\n日志：{}", out.exit, log.display()), calls);
-                return;
-            }
-            Err(e) => {
-                fail(format!("{current} 的输出读不出来：{e}\n\n日志：{}", log.display()), calls);
+        let (answer, meta) = match result {
+            Ok(reply) => reply,
+            Err(error) => {
+                fail(format!("{current} 运行失败：{error:#}\n\n日志：{}", log.display()), calls, (job.native_clients && submitted) || resuming);
                 return;
             }
         };
@@ -609,11 +697,6 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
         }
         emit_board(&sink, &gid, &ws, &mut last_board);
 
-        let meta = format!(
-            "{:.1}s · 退出码 {}",
-            out.duration.as_secs_f64(),
-            out.exit.map(|c| c.to_string()).unwrap_or_else(|| "无".into())
-        );
         emit(
             &sink,
             GroupEvent::Message {
@@ -672,6 +755,17 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
     }
 }
 
+fn read_headless_reply(adapter: &dyn agent::AgentAdapter, out: &process::RunOutput, req: &AgentRequest) -> anyhow::Result<(String, String)> {
+    if out.timed_out {
+        anyhow::bail!("这次调用超过 {} 秒，已终止进程树。", req.timeout.as_secs());
+    }
+    let answer = adapter.extract_final(out)?;
+    if out.exit != Some(0) {
+        anyhow::bail!("退出码 {:?}", out.exit);
+    }
+    Ok((answer, format!("{:.1}s · 退出码 0", out.duration.as_secs_f64())))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -697,6 +791,7 @@ mod tests {
             per_call_timeout_secs: 60,
             max_duration_secs: 600,
             bypass: false,
+            native_clients: false,
         }
     }
 
@@ -813,6 +908,7 @@ mod tests {
         Handle {
             cancel: Arc::new(AtomicBool::new(cancelled)),
             paused: Arc::new(AtomicBool::new(paused)),
+            native: Arc::default(),
         }
     }
 
@@ -947,6 +1043,7 @@ mod tests {
             members: vec![member.clone()],
             limits: Limits { max_calls, max_rounds: 1, ..Limits::default() },
             bypass: false,
+            native_clients: false,
         };
         assert!(checkpoint.as_ref().clone().prepare(request(1)).is_err());
         let retry = checkpoint.as_ref().clone().prepare(request(2)).unwrap();
@@ -983,6 +1080,33 @@ mod tests {
         assert_eq!(boards.len(), 2, "内容没变时不重复发");
         assert_eq!(boards[0].goal, "做点事");
         assert_eq!(boards[1].todo, vec!["先跑起来"]);
+    }
+
+    #[tokio::test]
+    async fn restored_native_reply_does_not_repeat_the_provider_call() {
+        let root = scratch("native-handback");
+        let mut member = spec("Codex", AgentKind::Codex, true);
+        member.cli_path = Some(root.join("not-installed.exe").display().to_string());
+        let mut job = job(vec![member]);
+        job.workspace = root.display().to_string();
+        job.native_clients = true;
+        job.max_calls = 1;
+        let result = RetryCall {
+            agent: AgentKind::Codex,
+            sender: "你".into(),
+            message: job.task.clone(),
+            rounds: 1,
+            calls: 1,
+            elapsed: Duration::from_secs(1),
+            completed_reply: Some("@done 已完成原生任务".into()),
+            claude_resume: None,
+        };
+        let sink = test_sink();
+        run(sink.clone(), job, handle(false, false), Some(result)).await;
+        let events = events_of(&sink);
+        assert_eq!(states_of(&events).last(), Some(&SessionState::Done));
+        assert_eq!(answers_of(&events), vec![("Codex".into(), "@done 已完成原生任务".into())]);
+        assert!(events.iter().any(|event| matches!(event, GroupEvent::Usage { calls: 1, .. })));
     }
 
     #[test]

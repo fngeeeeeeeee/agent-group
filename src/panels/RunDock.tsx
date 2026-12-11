@@ -1,10 +1,14 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Button } from "@astryxdesign/core/Button";
 import { IconChevronDown, IconTerminal } from "../ui/icons";
-import type { ChatMessage } from "../types";
+import { AGENTS, type ChatMessage, type NativeSession } from "../types";
 
 type Props = {
   messages: ChatMessage[];
   resizeHandle: ReactNode;
+  native?: NativeSession | null;
+  nativeArchived?: boolean;
+  onNativeAction: (action: "view" | "takeover" | "handback") => void;
 };
 
 const STORAGE_KEY = "agent-group.rundock";
@@ -17,7 +21,7 @@ function readCollapsed(): boolean {
   }
 }
 
-export default function RunDock({ messages, resizeHandle }: Props) {
+export default function RunDock({ messages, resizeHandle, native, nativeArchived, onNativeAction }: Props) {
   const [collapsed, setCollapsed] = useState<boolean>(readCollapsed);
 
   useEffect(() => {
@@ -49,41 +53,59 @@ export default function RunDock({ messages, resizeHandle }: Props) {
   return (
     <section id="ag-runlog" className="ag-rundock" data-collapsed={collapsed ? "true" : undefined}>
       {!collapsed && resizeHandle}
-      <button
-        type="button"
-        className="ag-rundock-head"
-        onClick={() => setCollapsed((v) => !v)}
-        aria-expanded={!collapsed}
-      >
-        <IconTerminal size={13} />
-        <span style={{ fontSize: "var(--font-size-xs)" }}>运行记录</span>
-        <span
-          style={{
-            fontFamily: "var(--font-family-code)",
-            fontSize: "var(--font-size-xs)",
-            color: "var(--color-text-secondary)",
-          }}
+      <div className="ag-rundock-bar">
+        <button
+          type="button"
+          className="ag-rundock-head"
+          onClick={() => setCollapsed((v) => !v)}
+          aria-expanded={!collapsed}
         >
-          {lines.length > 0 ? `${lines.length} 次调用` : "暂无"}
-        </span>
-        <span
-          style={{
-            marginLeft: "auto",
-            display: "flex",
-            alignItems: "center",
-            gap: "var(--spacing-2)",
-            fontSize: "var(--font-size-xs)",
-            color: "var(--color-text-secondary)",
-            fontFamily: "var(--font-family-code)",
-          }}
-        >
-          {last ? `${last.from} · ${last.time}` : ""}
-          <IconChevronDown
-            size={13}
-            className={collapsed ? undefined : "ag-chevron-up"}
-          />
-        </span>
-      </button>
+          <IconTerminal size={13} />
+          <span style={{ fontSize: "var(--font-size-xs)" }}>运行记录</span>
+          <span
+            style={{
+              fontFamily: "var(--font-family-code)",
+              fontSize: "var(--font-size-xs)",
+              color: "var(--color-text-secondary)",
+            }}
+          >
+            {lines.length > 0 ? `${lines.length} 次调用` : "暂无"}
+          </span>
+          <span
+            style={{
+              marginLeft: "auto",
+              display: "flex",
+              alignItems: "center",
+              gap: "var(--spacing-2)",
+              fontSize: "var(--font-size-xs)",
+              color: "var(--color-text-secondary)",
+              fontFamily: "var(--font-family-code)",
+            }}
+          >
+            {last ? `${last.from} · ${last.time}` : ""}
+            <IconChevronDown
+              size={13}
+              className={collapsed ? undefined : "ag-chevron-up"}
+            />
+          </span>
+        </button>
+        {native && (
+          <div className="ag-native-controls">
+            <span role="status">
+              {native.label ?? AGENTS[native.agent].name}{native.phase !== "running" ? " · 已接管" : ""}
+            </span>
+            {!nativeArchived && <Button label="查看客户端" variant="ghost" size="sm" onClick={() => onNativeAction("view")} />}
+          {nativeArchived && native.phase !== "ready" ? (
+            <Button label="重新连接" variant="primary" size="sm" onClick={() => onNativeAction("handback")} />
+          ) : native.phase === "running" ? (
+              <Button label="接管" variant="secondary" size="sm" onClick={() => onNativeAction("takeover")} />
+            ) : (
+              <Button label="交还群聊" variant="primary" size="sm" isDisabled={native.phase !== "ready"}
+                onClick={() => onNativeAction("handback")} />
+            )}
+          </div>
+        )}
+      </div>
 
       {!collapsed && (
         <div className="ag-rundock-body">

@@ -26,6 +26,7 @@ pub enum SessionState {
     Stopped,
     Error,
     Interrupted,
+    WaitingDecision,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -73,6 +74,10 @@ struct History {
     usage: Usage,
     turn: Option<Turn>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_native: Option<crate::native::View>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    native_continuation: Option<Box<RetryCheckpoint>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     retry: Option<Box<RetryCheckpoint>>,
 }
 
@@ -83,6 +88,7 @@ pub struct HistoryView {
     usage: Usage,
     turn: Option<Turn>,
     can_retry: bool,
+    pending_native: Option<crate::native::View>,
 }
 
 impl History {
@@ -94,6 +100,8 @@ impl History {
             messages: Vec::new(),
             usage: Usage::default(),
             turn: None,
+            last_native: None,
+            native_continuation: None,
             retry: None,
         }
     }
@@ -140,12 +148,16 @@ pub fn load(group_id: &str, workspace: &str) -> Result<HistoryView> {
     if matches!(history.state, SessionState::Running | SessionState::Paused) {
         history.state = SessionState::Interrupted;
     }
+    let pending_native = if history.state == SessionState::Interrupted && history.native_continuation.is_some() {
+        history.last_native
+    } else { None };
     Ok(HistoryView {
         state: history.state,
         messages: history.messages,
         usage: history.usage,
         turn: history.turn,
-        can_retry: history.state == SessionState::Error && history.retry.is_some(),
+        can_retry: matches!(history.state, SessionState::Error | SessionState::WaitingDecision) && history.retry.is_some(),
+        pending_native,
     })
 }
 
@@ -166,6 +178,8 @@ impl Recorder {
         history.state = SessionState::Running;
         history.usage = Usage::default();
         history.turn = None;
+        history.last_native = None;
+        history.native_continuation = None;
         history.retry = None;
         history.messages.push(Message {
             kind: MessageKind::User,
@@ -183,7 +197,7 @@ impl Recorder {
 
     pub fn open_retry(group_id: &str) -> Result<(Self, RetryCheckpoint)> {
         let mut recorder = Self::open(&archive_dir(), group_id)?;
-        if recorder.history.state != SessionState::Error {
+        if !matches!(recorder.history.state, SessionState::Error | SessionState::WaitingDecision) {
             bail!("当前会话没有可重试的失败调用");
         }
         let checkpoint = recorder.history.retry.take().context("找不到失败调用的重试存档")?;
@@ -192,6 +206,35 @@ impl Recorder {
 
     pub fn begin_retry(&mut self) -> Result<()> {
         self.history.state = SessionState::Running;
+        self.save()
+    }
+
+    pub fn end_native_failure(group_id: &str) -> Result<()> {
+        let mut recorder = Self::open(&archive_dir(), group_id)?;
+        if recorder.history.state != SessionState::WaitingDecision {
+            bail!("会话已经切换");
+        }
+        recorder.history.state = SessionState::Stopped;
+        recorder.history.retry = None;
+        recorder.save()
+    }
+
+    pub fn open_native_continuation(group_id: &str, session_id: &str, turn_id: &str) -> Result<(Self, RetryCheckpoint)> {
+        let mut recorder = Self::open(&archive_dir(), group_id)?;
+        if !matches!(recorder.history.state, SessionState::Running | SessionState::Paused)
+            || recorder.history.last_native.as_ref().is_none_or(|session| {
+                session.session_id != session_id || session.turn_id != turn_id
+            })
+        {
+            bail!("没有可交还的原生会话存档");
+        }
+        let checkpoint = recorder.history.native_continuation.take().context("存档里没有待交还答复")?;
+        Ok((recorder, *checkpoint))
+    }
+
+    pub fn begin_native_continuation(&mut self) -> Result<()> {
+        self.history.state = SessionState::Running;
+        self.history.native_continuation = None;
         self.save()
     }
 
@@ -274,6 +317,12 @@ impl Recorder {
                     call: *call,
                     reason: (*reason).into(),
                 });
+            }
+            GroupEvent::Native { session, continuation, .. } => {
+                if let Some(session) = session {
+                    self.history.last_native = Some(session.clone());
+                }
+                self.history.native_continuation = continuation.clone();
             }
             GroupEvent::Agent { .. } | GroupEvent::Board { .. } => return None,
         }

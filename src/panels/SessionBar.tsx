@@ -23,6 +23,7 @@ const LABEL: Record<SessionState, string> = {
   stopped: "已终止",
   error: "出错",
   interrupted: "已中断",
+  waiting_decision: "等待决定",
 };
 
 const VARIANT: Record<
@@ -36,6 +37,7 @@ const VARIANT: Record<
   stopped: "neutral",
   error: "error",
   interrupted: "warning",
+  waiting_decision: "warning",
 };
 
 export default function SessionBar({
@@ -82,7 +84,7 @@ export default function SessionBar({
       )}
 
       <div style={{ marginLeft: "auto", display: "flex", gap: "var(--spacing-2)" }}>
-        {session === "error" && onRetry && (
+        {(session === "error" || session === "waiting_decision") && onRetry && (
           <Button
             label="重试"
             variant="primary"
@@ -90,6 +92,9 @@ export default function SessionBar({
             tooltip="从失败的 CLI 调用继续"
             onClick={onRetry}
           />
+        )}
+        {session === "waiting_decision" && (
+          <Button label="结束群聊" variant="ghost" size="sm" onClick={onStop} />
         )}
         {session === "running" && (
           <Button

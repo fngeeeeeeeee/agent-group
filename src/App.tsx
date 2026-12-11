@@ -128,7 +128,7 @@ export default function App() {
                   value={a.draft}
                   target={g.leader}
                   session={a.session}
-                  busy={IS_TAURI && (a.session === "running" || a.session === "paused")}
+                  busy={IS_TAURI && (a.session === "running" || a.session === "paused" || a.session === "waiting_decision" || Boolean(a.nativeArchived))}
                   onChange={(text) => g.setDraft(a.id, text)}
                   onSend={() => void g.send(a.id, a.draft)}
                 />
@@ -160,7 +160,15 @@ export default function App() {
             )}
           </>
         }
-        dock={(resizeHandle) => <RunDock messages={a?.messages ?? []} resizeHandle={resizeHandle} />}
+        dock={(resizeHandle) => (
+          <RunDock
+            messages={a?.messages ?? []}
+            resizeHandle={resizeHandle}
+            native={a?.native}
+            nativeArchived={a?.nativeArchived}
+            onNativeAction={(action) => { if (a) g.controlNative(a.id, action); }}
+          />
+        )}
       />
 
       {creating && (
@@ -193,6 +201,7 @@ export default function App() {
         <SettingsDialog
           limits={g.limits}
           bypass={g.bypass}
+          nativeClients={g.nativeClients}
           onSave={g.saveSettings}
           onClose={() => setSettings(false)}
         />

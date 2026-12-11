@@ -20,6 +20,7 @@ const PLACEHOLDER: Record<SessionState, string> = {
   done: "任务结束了。说一句新的目标，可以再开一轮。",
   stopped: "已终止。说一句新的目标，可以再开一轮。",
   error: "上一次调用出错了，看看记录里的提示，再试一次。",
+  waiting_decision: "原生客户端停止了当前回合，可以重试或结束群聊。",
   interrupted: "上次会话已中断。可以发送新的目标。",
 };
 

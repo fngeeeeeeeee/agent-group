@@ -168,6 +168,26 @@ pub fn resume_chat(sessions: State<'_, Sessions>, group_id: String) -> Result<()
 }
 
 #[tauri::command]
+pub fn open_native_chat(sessions: State<'_, Sessions>, group_id: String, session_id: String, takeover: bool) -> Result<(), String> {
+    sessions.open_native(&group_id, &session_id, takeover)
+}
+
+#[tauri::command]
+pub fn handback_native_chat(sessions: State<'_, Sessions>, group_id: String, session_id: String, turn_id: String) -> Result<(), String> {
+    sessions.handback_native(&group_id, &session_id, &turn_id)
+}
+
+#[tauri::command]
+pub async fn recover_native_chat(app: AppHandle, sessions: State<'_, Sessions>, request: ChatRetry, session_id: String, turn_id: String) -> Result<(), String> {
+    orchestrator::recover_native(app, sessions.inner().clone(), request, &session_id, &turn_id)
+}
+
+#[tauri::command]
+pub fn end_native_failure(group_id: String) -> Result<(), String> {
+    history::Recorder::end_native_failure(&group_id).map_err(|error| format!("{error:#}"))
+}
+
+#[tauri::command]
 pub fn stop_chat(sessions: State<'_, Sessions>, group_id: String) -> Result<(), String> {
     sessions.stop(&group_id);
     Ok(())
