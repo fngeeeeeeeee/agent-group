@@ -21,8 +21,8 @@ pub fn protocol_system(ws: &Workspace, members: &[Member], me: &str, leader: &st
          工作目录就是当前目录，所有交付物直接写在里面。\n\
          群聊记录和任务板在 {chat} 与 {board}，动手前必须先读这两个文件了解上下文。\n\
          规则：\n\
-         1. 每次回复的第一行必须是 @目标，只写一个目标，例如「@成员A 请实现 todo.py」。\n\
-         2. 目标只能是群成员之一，或 {leader}。\n\
+         1. 普通转交时，回复的第一行必须是 @目标，只写一个目标，例如「@成员A 请实现 todo.py」。\n\
+         2. 普通转交的目标只能是群成员之一。\n\
          3. 不要 @ 自己。不要假装别的成员说过话，也不要替别人写代码。\n\
          4. 严格只做分给你的那部分，做完在回复里说明改了哪些文件、验证结果如何。\n\
          5. 需要维护 {board} 时，把进展更新到对应小节（待办 / 进行中 / 已完成 / 阻塞）。\n",
@@ -39,11 +39,24 @@ pub fn leader_prompt(task: &str, incoming: &Incoming<'_>, call: u32, max_calls: 
          【你的职责】你是 Leader，负责分派和收尾。请先读群聊记录与任务板，确认当前进度，然后：\n\
          - 如果还需要人干活：第一行写「@某个成员 具体要做什么」，其余内容写必要说明。\n\
          - 如果任务已全部完成并验证通过：第一行写「@done」，后面简述结论。\n\
-         - 一次只派给一个成员，派活要具体、可验收。\n\n\
+         - 普通派活一次只给一个成员，任务要具体、可验收。\n\n\
          【预算】已用 {call}/{max_calls} 次调用，请合理规划。\n",
         from = incoming.from,
         text = incoming.text,
     )
+}
+
+pub fn parallel_leader_rules() -> &'static str {
+    "\n并行派活可用于彼此独立的只读调查或检查。\n\
+     需要同时派给至少两名不同成员时，第一行只写 @并行，随后输出 JSON 数组，例如：\n\
+     [{\"member\":\"成员A\",\"task\":\"检查输入校验\"},{\"member\":\"成员B\",\"task\":\"检查现有测试覆盖\"}]\n\
+     member 使用群成员的准确名称，task 写各自的具体工作。JSON 后不加说明。\n\
+     会修改文件或有先后依赖的任务继续用单人 @ 派发。"
+}
+
+pub fn parallel_member_prompt(task: &str, assignment: &str) -> String {
+    format!("【群聊目标】{task}\n\n【你的任务】{assignment}\n\n\
+        仅做只读调查或检查。回复请直接给出结论、证据和限制。若需要改动文件，先在回复中说明建议。")
 }
 
 /// 成员的每轮 prompt：做完自己那部分，回报 Leader。

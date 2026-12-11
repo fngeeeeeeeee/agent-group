@@ -238,6 +238,9 @@ export function useGroups() {
           case "state":
             patch(e.group_id, () => ({ session: e.state, canRetry: e.can_retry }));
             break;
+          case "parallel":
+            patch(e.group_id, () => ({ parallelTasks: e.tasks }));
+            break;
           case "native":
             patch(e.group_id, () => ({ native: e.session, nativeArchived: false }));
             break;
@@ -617,6 +620,7 @@ export function useGroups() {
         session: "running",
         canRetry: false,
         turn: null,
+        parallelTasks: undefined,
         usage: { ...EMPTY_USAGE },
         runtime: { ...idleRuntime(), [lead]: "running" },
       }));
@@ -629,6 +633,7 @@ export function useGroups() {
           canRetry: snap.canRetry,
           usage: snap.usage,
           turn: snap.turn,
+          parallelTasks: snap.parallelTasks,
           runtime: idleRuntime(),
         }));
       }
@@ -695,6 +700,10 @@ export function useGroups() {
     (gid: string) => {
       const g = groupsRef.current.find((x) => x.id === gid);
       if (api.IS_TAURI && g?.session === "waiting_decision") {
+        if (g.parallelTasks?.length) {
+          void api.stopChat(gid).catch((error) => say(gid, String(error), true));
+          return;
+        }
         void api.endNativeFailure(gid).then(() => patch(gid, () => ({ session: "stopped", canRetry: false })))
           .catch((error) => say(gid, String(error), true));
         return;
@@ -709,6 +718,10 @@ export function useGroups() {
     },
     [patch, say],
   );
+
+  const retryParallel = useCallback((gid: string, taskId: string) => {
+    void api.retryParallelTask(gid, taskId).catch((error) => say(gid, String(error), true));
+  }, [say]);
 
   const saveSettings = useCallback((nextLimits: Limits, nextBypass: boolean, nextNativeClients: boolean) => {
     setLimits(nextLimits);
@@ -766,6 +779,7 @@ export function useGroups() {
     openWorkspace,
     send,
     retry,
+    retryParallel,
     pause,
     resume,
     stop,

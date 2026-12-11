@@ -933,6 +933,19 @@ button.ag-agent-main:disabled {
   color: var(--color-text-secondary);
 }
 
+.ag-parallel-task {
+  display: grid;
+  justify-items: start;
+  gap: var(--spacing-1);
+  padding-block: var(--spacing-1);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.ag-parallel-task details {
+  color: var(--color-text-error);
+}
+
 .ag-rundock-body {
   flex: 1;
   min-height: 0;

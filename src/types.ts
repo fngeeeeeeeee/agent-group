@@ -128,6 +128,14 @@ export type NativeSession = {
 };
 
 // 桌面版从会话存档恢复消息和会话状态，从工作区读取任务板。
+export type ParallelTask = {
+  id: string;
+  member: string;
+  task: string;
+  state: "queued" | "running" | "succeeded" | "failed" | "cancelled";
+  detail: string | null;
+};
+
 export type Group = {
   id: string;
   name: string;
@@ -137,6 +145,7 @@ export type Group = {
   messages: ChatMessage[];
   session: SessionState;
   canRetry: boolean;
+  parallelTasks?: ParallelTask[];
   native?: NativeSession | null;
   nativeArchived?: boolean;
   usage: Usage;
@@ -189,6 +198,7 @@ export type ChatRetry = Omit<ChatStart, "task">;
 // 编排器通过 agent-group:event 推来的事件，字段名与 Rust 侧一致
 export type GroupEvent =
   | { kind: "state"; group_id: string; state: SessionState; can_retry: boolean }
+  | { kind: "parallel"; group_id: string; tasks: ParallelTask[] }
   | { kind: "native"; group_id: string; session: NativeSession | null }
   | {
       kind: "message";

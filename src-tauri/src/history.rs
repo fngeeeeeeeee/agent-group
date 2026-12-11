@@ -145,7 +145,10 @@ pub fn load(group_id: &str, workspace: &str) -> Result<HistoryView> {
             history
         }
     };
-    if matches!(history.state, SessionState::Running | SessionState::Paused) {
+    // A live-only parallel batch can wait for a single-task retry without a saved retry checkpoint.
+    if matches!(history.state, SessionState::Running | SessionState::Paused)
+        || (history.state == SessionState::WaitingDecision && history.retry.is_none())
+    {
         history.state = SessionState::Interrupted;
     }
     let pending_native = if history.state == SessionState::Interrupted && history.native_continuation.is_some() {
@@ -324,7 +327,7 @@ impl Recorder {
                 }
                 self.history.native_continuation = continuation.clone();
             }
-            GroupEvent::Agent { .. } | GroupEvent::Board { .. } => return None,
+            GroupEvent::Agent { .. } | GroupEvent::Board { .. } | GroupEvent::Parallel { .. } => return None,
         }
         if let Err(e) = self.save() {
             if !self.warned {

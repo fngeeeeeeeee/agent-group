@@ -158,6 +158,11 @@ pub async fn retry_chat(
 }
 
 #[tauri::command]
+pub fn retry_parallel_task(sessions: State<'_, Sessions>, group_id: String, task_id: String) -> Result<(), String> {
+    sessions.retry_parallel(&group_id, &task_id)
+}
+
+#[tauri::command]
 pub fn pause_chat(sessions: State<'_, Sessions>, group_id: String) -> Result<(), String> {
     sessions.pause(&group_id)
 }

@@ -19,6 +19,9 @@ use crate::process;
 use crate::prompt;
 use crate::workspace::Workspace;
 
+mod parallel;
+pub use parallel::ParallelTask;
+
 pub const EVENT_NAME: &str = "agent-group:event";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -152,6 +155,10 @@ pub enum GroupEvent {
         agent: AgentKind,
         state: &'static str,
     },
+    Parallel {
+        group_id: String,
+        tasks: Vec<ParallelTask>,
+    },
     Board {
         group_id: String,
         board: crate::board::TaskBoard,
@@ -169,6 +176,7 @@ struct Handle {
     cancel: Arc<AtomicBool>,
     paused: Arc<AtomicBool>,
     native: Arc<native::Control>,
+    parallel_retry: Arc<Mutex<parallel::RetryChoice>>,
 }
 
 /// 正在跑的群会话。一个群同时只允许一次会话。
@@ -187,6 +195,7 @@ impl Sessions {
             cancel: Arc::new(AtomicBool::new(false)),
             paused: Arc::new(AtomicBool::new(false)),
             native: Arc::default(),
+            parallel_retry: Arc::default(),
         };
         map.insert(group_id.to_string(), h.clone());
         Ok(h)
@@ -212,6 +221,13 @@ impl Sessions {
                 h.cancel.store(true, Ordering::Relaxed);
             }
         }
+    }
+
+    pub fn retry_parallel(&self, group_id: &str, task_id: &str) -> Result<(), String> {
+        let handle = self.inner.lock().map_err(|_| "会话表锁定失败")?
+            .get(group_id).cloned().ok_or("这个群没有正在运行的并行任务")?;
+        let mut retry = handle.parallel_retry.lock().map_err(|_| "并行任务状态不可用")?;
+        retry.choose(task_id)
     }
 
     fn native_control(&self, group_id: &str) -> Result<Arc<native::Control>, String> {
@@ -575,7 +591,11 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
             text: &message,
         };
         let body = if is_leader {
-            prompt::leader_prompt(&job.task, &incoming, calls + 1, job.max_calls)
+            let mut body = prompt::leader_prompt(&job.task, &incoming, calls + 1, job.max_calls);
+            if !job.native_clients && job.members.len() >= 3 && job.max_calls.saturating_sub(call_number) >= 3 && rounds < job.max_rounds {
+                body.push_str(prompt::parallel_leader_rules());
+            }
+            body
         } else {
             prompt::member_prompt(&job.task, &current, &leader, &incoming)
         };
@@ -709,6 +729,28 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
                 error: false,
             },
         );
+
+        if is_leader && mention::first_nonempty_line(&answer) == "@并行" {
+            let plan = parallel::parse_plan(&answer, &job, calls, rounds);
+            let tasks = match plan {
+                Ok(tasks) => tasks,
+                Err(error) => {
+                    say(&sink, &gid, format!("并行派活无效：{error}"), true);
+                    sender = "系统".into();
+                    message = format!("并行派活无效：{error}。请修正任务清单，或者使用单成员 @ 派发。");
+                    continue;
+                }
+            };
+            let Some(summary) = parallel::run(&sink, &job, &handle, &ws, tasks, rounds, &mut calls, &elapsed).await else {
+                set_state(&sink, &gid, SessionState::Stopped);
+                return;
+            };
+            emit_board(&sink, &gid, &ws, &mut last_board);
+            sender = "并行任务结果".into();
+            message = summary;
+            current = leader.clone();
+            continue;
+        }
 
         let routing = mention::route(&current, &answer, &members);
         if let Some(note) = routing.note {
@@ -909,7 +951,104 @@ mod tests {
             cancel: Arc::new(AtomicBool::new(cancelled)),
             paused: Arc::new(AtomicBool::new(paused)),
             native: Arc::default(),
+            parallel_retry: Arc::default(),
         }
+    }
+
+    #[test]
+    fn validates_parallel_members_and_reserves_the_summary_call() {
+        let job = job(vec![
+            spec("Leader", AgentKind::Claude, true),
+            spec("Left", AgentKind::Codex, false),
+            spec("Right", AgentKind::Dsh, false),
+        ]);
+        let plan = "@并行\n[{\"member\":\"Left\",\"task\":\"A\"},{\"member\":\"Right\",\"task\":\"B\"}]";
+        assert!(parallel::parse_plan(plan, &job, job.max_calls - 3, 1).is_ok());
+        assert!(parallel::parse_plan(plan, &job, job.max_calls - 2, 1).is_err());
+        assert!(parallel::parse_plan(plan, &job, 1, job.max_rounds).is_err());
+        assert!(parallel::parse_plan(&plan.replace("Right", "Left"), &job, 1, 1).is_err());
+        assert!(parallel::parse_plan(&plan.replace("Right", "Leader"), &job, 1, 1).is_err());
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn parallel_tasks_overlap_and_only_failed_task_retries_before_summary() {
+        let root = scratch("parallel");
+        let mut members = vec![
+            spec("Leader", AgentKind::Claude, true),
+            spec("Left", AgentKind::Codex, false),
+            spec("Right", AgentKind::Dsh, false),
+        ];
+        // Encode the marker in the fixture so cmd.exe keeps its default code page.
+        std::fs::write(root.join("plan.jsonl"), concat!(
+            r#"{"result":"@\u5e76\u884c\n[{\"member\":\"Left\",\"task\":\"review-a\"},{\"member\":\"Right\",\"task\":\"review-b\"}]","is_error":false}"#,
+            "\r\n"
+        )).unwrap();
+        let scripts = [
+            ("leader.cmd", concat!(
+                "@echo off\r\nif exist leader.started goto summary\r\n",
+                "type nul >leader.started\r\ntype plan.jsonl\r\nexit /b 0\r\n:summary\r\n",
+                "powershell.exe -NoProfile -NonInteractive -Command \"[IO.StreamReader]::new([Console]::OpenStandardInput(), [Text.Encoding]::UTF8).ReadToEnd() | Set-Content -Encoding UTF8 summary-input.txt\"\r\n",
+                "echo summary>>leader-runs.txt\r\n",
+                r#"echo {"result":"@done Summary","is_error":false}"#, "\r\n",
+            )),
+            ("left.cmd", concat!(
+                "@echo off\r\necho left>>left-runs.txt\r\ntype nul >left.started\r\n",
+                "powershell.exe -NoProfile -NonInteractive -Command \"[IO.StreamReader]::new([Console]::OpenStandardInput(), [Text.Encoding]::UTF8).ReadToEnd() | Set-Content -Encoding UTF8 left-input.txt; for ($i=0; $i -lt 50; $i++) { if (Test-Path right.started) { exit 0 }; Start-Sleep -Milliseconds 100 }; exit 4\"\r\n",
+                "if errorlevel 1 exit /b 4\r\n",
+                r#"echo {"type":"item.completed","item":{"type":"agent_message","text":"left-result"}}"#, "\r\n",
+            )),
+            ("right.cmd", concat!(
+                "@echo off\r\necho right>>right-runs.txt\r\nif exist right.started goto success\r\n",
+                "type nul >right.started\r\n",
+                "powershell.exe -NoProfile -NonInteractive -Command \"[IO.StreamReader]::new([Console]::OpenStandardInput(), [Text.Encoding]::UTF8).ReadToEnd() | Set-Content -Encoding UTF8 right-input.txt; for ($i=0; $i -lt 50; $i++) { if (Test-Path left.started) { exit 0 }; Start-Sleep -Milliseconds 100 }; exit 4\"\r\n",
+                "if errorlevel 1 exit /b 4\r\nexit /b 7\r\n:success\r\n",
+                r#"echo {"type":"final","text":"right-result"}"#, "\r\n",
+            )),
+        ];
+        for (member, (name, script)) in members.iter_mut().zip(scripts) {
+            let path = root.join(name);
+            std::fs::write(&path, script).unwrap();
+            member.cli_path = Some(path.to_string_lossy().into_owned());
+        }
+
+        let mut job = job(members);
+        job.workspace = root.to_string_lossy().into_owned();
+        job.max_duration_secs = 20;
+        job.max_calls = 5;
+        let sink = test_sink();
+        let sessions = Sessions::default();
+        let handle = sessions.begin(&job.group_id).unwrap();
+        let click_retry = async {
+            let id = tokio::time::timeout(Duration::from_secs(12), async {
+                loop {
+                    if let Some(id) = handle.parallel_retry.lock().unwrap().allowed_for_test() {
+                        break id;
+                    }
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            }).await.expect("the failed task must be available to retry");
+            assert!(std::fs::read_to_string(root.join("left-runs.txt")).unwrap().contains("left"));
+            assert!(sessions.retry_parallel(&job.group_id, &id).is_ok());
+            assert!(sessions.retry_parallel(&job.group_id, &id).is_err());
+        };
+        tokio::join!(run(sink.clone(), job.clone(), handle.clone(), None), click_retry);
+
+        assert_eq!(states_of(&events_of(&sink)).last(), Some(&SessionState::Done));
+        for (file, attempts) in [("left-runs.txt", 1), ("right-runs.txt", 2), ("leader-runs.txt", 1)] {
+            assert_eq!(std::fs::read_to_string(root.join(file)).unwrap().lines().count(), attempts, "{file}");
+        }
+        let left = std::fs::read_to_string(root.join("left-input.txt")).unwrap();
+        let right = std::fs::read_to_string(root.join("right-input.txt")).unwrap();
+        assert!(left.contains("review-a") && !left.contains("review-b"));
+        assert!(right.contains("review-b") && !right.contains("review-a"));
+        assert!(std::fs::read_dir(Workspace::new(&root).runs_dir()).unwrap().any(|entry| {
+            entry.ok().and_then(|entry| std::fs::read_to_string(entry.path()).ok())
+                .is_some_and(|log| log.contains("exit: Some(7)"))
+        }));
+        let summary = std::fs::read_to_string(root.join("summary-input.txt")).unwrap();
+        assert!(summary.find("left-result").unwrap() < summary.find("right-result").unwrap());
+        assert!(events_of(&sink).iter().any(|event| matches!(event, GroupEvent::Usage { calls: 5, .. })));
     }
 
     #[cfg(windows)]

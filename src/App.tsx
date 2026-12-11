@@ -166,6 +166,9 @@ export default function App() {
             resizeHandle={resizeHandle}
             native={a?.native}
             nativeArchived={a?.nativeArchived}
+            parallelTasks={a?.parallelTasks}
+            canRetryParallel={a?.session === "waiting_decision"}
+            onRetryParallel={(taskId) => { if (a) g.retryParallel(a.id, taskId); }}
             onNativeAction={(action) => { if (a) g.controlNative(a.id, action); }}
           />
         )}

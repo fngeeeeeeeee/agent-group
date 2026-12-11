@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Button } from "@astryxdesign/core/Button";
 import { IconChevronDown, IconTerminal } from "../ui/icons";
-import { AGENTS, type ChatMessage, type NativeSession } from "../types";
+import { AGENTS, type ChatMessage, type NativeSession, type ParallelTask } from "../types";
 
 type Props = {
   messages: ChatMessage[];
   resizeHandle: ReactNode;
   native?: NativeSession | null;
   nativeArchived?: boolean;
+  parallelTasks?: ParallelTask[];
+  canRetryParallel: boolean;
+  onRetryParallel: (taskId: string) => void;
   onNativeAction: (action: "view" | "takeover" | "handback") => void;
 };
 
@@ -21,7 +24,15 @@ function readCollapsed(): boolean {
   }
 }
 
-export default function RunDock({ messages, resizeHandle, native, nativeArchived, onNativeAction }: Props) {
+const TASK_STATE: Record<ParallelTask["state"], string> = {
+  queued: "待执行",
+  running: "运行中",
+  succeeded: "已完成",
+  failed: "失败",
+  cancelled: "已取消",
+};
+
+export default function RunDock({ messages, resizeHandle, native, nativeArchived, parallelTasks, canRetryParallel, onRetryParallel, onNativeAction }: Props) {
   const [collapsed, setCollapsed] = useState<boolean>(readCollapsed);
 
   useEffect(() => {
@@ -69,7 +80,7 @@ export default function RunDock({ messages, resizeHandle, native, nativeArchived
               color: "var(--color-text-secondary)",
             }}
           >
-            {lines.length > 0 ? `${lines.length} 次调用` : "暂无"}
+            {parallelTasks?.length ? `${parallelTasks.filter((task) => task.state === "succeeded").length}/${parallelTasks.length} 项完成` : lines.length > 0 ? `${lines.length} 次调用` : "暂无"}
           </span>
           <span
             style={{
@@ -109,7 +120,18 @@ export default function RunDock({ messages, resizeHandle, native, nativeArchived
 
       {!collapsed && (
         <div className="ag-rundock-body">
-          {lines.length === 0 ? (
+          {parallelTasks?.map((task) => (
+            <div key={task.id} className="ag-parallel-task">
+              <div className="ag-parallel-task-label">
+                <strong>{task.member}</strong> · {TASK_STATE[task.state]} · {task.task}
+              </div>
+              {task.detail && <details><summary>失败详情</summary><div>{task.detail}</div></details>}
+              {task.state === "failed" && canRetryParallel && (
+                <Button label={`重试 ${task.member}`} variant="secondary" size="sm" onClick={() => onRetryParallel(task.id)} />
+              )}
+            </div>
+          ))}
+          {lines.length === 0 && !parallelTasks?.length ? (
             <span style={{ color: "var(--color-text-secondary)" }}>
               还没有调用记录。发一句话让 Leader 跑一轮，这里会显示每次调用的耗时和退出码。
             </span>

@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Context, Result};
-use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 
 #[derive(Debug, Clone)]
@@ -154,7 +154,7 @@ pub async fn run_with_cancel(
     cancel: Option<Arc<AtomicBool>>,
 ) -> Result<RunOutput> {
     let started = Instant::now();
-    let job = job::Job::new().ok();
+    let mut job = job::Job::new().ok();
 
     let mut cmd = build_command(spec);
 
@@ -164,78 +164,77 @@ pub async fn run_with_cancel(
     writeln!(log, "cwd: {}", spec.cwd.display())?;
     writeln!(log, "---")?;
 
-    let mut child = cmd.spawn().with_context(|| {
+    let log_out = log.try_clone()?;
+    let log_err = log.try_clone()?;
+    let mut child = cmd.kill_on_drop(true).spawn().with_context(|| {
         format!("无法启动 {}（检查 CLI 是否已安装）", spec.program.display())
     })?;
 
-    if let Some(data) = &spec.stdin_data {
-        if let Some(mut stdin) = child.stdin.take() {
-            use tokio::io::AsyncWriteExt;
-            let bytes = data.clone().into_bytes();
-            if let Err(e) = async {
-                stdin.write_all(&bytes).await?;
-                stdin.shutdown().await
-            }
-            .await
-            {
-                writeln!(log, "[warn] 写入 stdin 失败：{e}")?;
-            }
+    if let (Some(handle), Some(pid)) = (&job, child.id()) {
+        if let Err(e) = handle.assign(pid) {
+            writeln!(log, "[warn] 挂入 Job Object 失败：{e}")?;
+            job = None;
         }
     }
 
-    if let Some(job) = &job {
-        if let Some(pid) = child.id() {
-            if let Err(e) = job.assign(pid) {
-                writeln!(log, "[warn] 挂入 Job Object 失败：{e}")?;
-            }
+    let out_pipe = child.stdout.take().context("stdout 不可用")?;
+    let err_pipe = child.stderr.take().context("stderr 不可用")?;
+    let stdin = child.stdin.take();
+    let mut stdout = String::new();
+    let mut stderr = String::new();
+    let feed = async move {
+        if let (Some(mut stdin), Some(data)) = (stdin, &spec.stdin_data) {
+            stdin.write_all(data.as_bytes()).await?;
+            stdin.shutdown().await?;
         }
-    }
-
-    let stdout = child.stdout.take().ok_or_else(|| anyhow!("stdout 不可用"))?;
-    let stderr = child.stderr.take().ok_or_else(|| anyhow!("stderr 不可用"))?;
-    let log_out = log.try_clone()?;
-    let log_err = log.try_clone()?;
-    let out_task = tokio::spawn(collect(stdout, "[out] ", log_out));
-    let err_task = tokio::spawn(collect(stderr, "[err] ", log_err));
-
-    let mut status = None;
-    let mut timed_out = false;
-    let mut cancelled = false;
-    let pid = child.id();
-    let kill_tree_now = |job: &Option<job::Job>| {
-        if let Some(job) = job {
-            job.kill_all();
-        }
-        if let Some(pid) = pid {
-            kill_tree(pid);
+        Ok::<_, std::io::Error>(())
+    };
+    let wait_for_cancel = async {
+        let Some(cancel) = cancel else {
+            return std::future::pending::<()>().await;
+        };
+        while !cancel.load(Ordering::Relaxed) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
         }
     };
-
-    // 轮询而不是 select：Child::wait 被其它分支丢弃时的行为不值得依赖
-    let mut tick = tokio::time::interval(Duration::from_millis(120));
-    loop {
-        if let Some(s) = child.try_wait()? {
-            status = Some(s);
-            break;
-        }
-        if cancel.as_ref().is_some_and(|c| c.load(Ordering::Relaxed)) {
-            cancelled = true;
-            kill_tree_now(&job);
-            let _ = child.wait().await;
-            break;
-        }
-        if started.elapsed() >= timeout {
-            timed_out = true;
-            kill_tree_now(&job);
-            let _ = child.wait().await;
-            break;
-        }
-        tick.tick().await;
+    enum Completion {
+        Cancelled,
+        TimedOut,
+        Exited(std::io::Result<std::process::ExitStatus>, std::io::Result<()>),
     }
-
-    let stdout = out_task.await.unwrap_or_default();
-    let stderr = err_task.await.unwrap_or_default();
-    let exit = status.and_then(|s| s.code());
+    let outcome = tokio::select! {
+        biased;
+        _ = wait_for_cancel => Completion::Cancelled,
+        _ = tokio::time::sleep(timeout.saturating_sub(started.elapsed())) => Completion::TimedOut,
+        (status, input, (), ()) = async {
+            tokio::join!(
+                child.wait(),
+                feed,
+                collect(out_pipe, "[out] ", log_out, &mut stdout),
+                collect(err_pipe, "[err] ", log_err, &mut stderr),
+            )
+        } => Completion::Exited(status, input),
+    };
+    let cancelled = matches!(&outcome, Completion::Cancelled);
+    let timed_out = matches!(&outcome, Completion::TimedOut);
+    let exit = if let Completion::Exited(status, input) = outcome {
+        if let Err(e) = input {
+            writeln!(log, "[warn] 写入 stdin 失败：{e}")?;
+        }
+        status?.code()
+    } else {
+        if let Some(job) = &job {
+            job.kill_all();
+        } else if let Some(pid) = child.id() {
+            let _ = tokio::time::timeout(
+                Duration::from_secs(2),
+                tokio::task::spawn_blocking(move || kill_tree(pid)),
+            ).await;
+        }
+        let _ = child.start_kill();
+        let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
+        None
+    };
 
     if cancelled {
         writeln!(log, "---")?;
@@ -249,7 +248,7 @@ pub async fn run_with_cancel(
     }
 
     Ok(RunOutput {
-        exit: if timed_out || cancelled { None } else { exit },
+        exit,
         stdout,
         stderr,
         timed_out,
@@ -398,15 +397,43 @@ fn quote_token(s: &str) -> String {
     }
 }
 
-async fn collect<R: AsyncRead + Unpin>(stream: R, prefix: &'static str, mut log: std::fs::File) -> String {
+async fn collect<R: AsyncRead + Unpin>(stream: R, prefix: &'static str, mut log: std::fs::File, buf: &mut String) {
     let mut reader = BufReader::new(stream).lines();
-    let mut buf = String::new();
     while let Ok(Some(line)) = reader.next_line().await {
         let _ = writeln!(log, "{prefix}{line}");
         buf.push_str(&line);
         buf.push('\n');
     }
-    buf
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn blocked_stdin_does_not_prevent_timeout_or_cancellation() {
+        let dir = std::env::temp_dir().join(format!("agent-group-pipes-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let spec = CommandSpec {
+            program: PathBuf::from("powershell.exe"),
+            args: ["-NoProfile", "-NonInteractive", "-Command", "Start-Sleep -Seconds 10"].map(OsString::from).to_vec(),
+            cwd: dir.clone(),
+            stdin_data: Some("a".repeat(1024 * 1024)),
+        };
+        let result = tokio::time::timeout(Duration::from_secs(5),
+            run(&spec, Duration::from_millis(400), &dir.join("timeout.log"))).await.unwrap().unwrap();
+        assert!(result.timed_out);
+
+        let cancel = Arc::new(AtomicBool::new(false));
+        let signal = async {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            cancel.store(true, Ordering::Relaxed);
+        };
+        let path = dir.join("cancel.log");
+        let (result, _) = tokio::join!(tokio::time::timeout(Duration::from_secs(5),
+            run_with_cancel(&spec, Duration::from_secs(20), &path, Some(cancel.clone()))), signal);
+        assert!(result.unwrap().unwrap().cancelled);
+    }
 }
 
 /// 兜底：npx 之类会派生出孙进程，Job Object 没挂上时用 taskkill 收尾。
