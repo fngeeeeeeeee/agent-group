@@ -49,8 +49,8 @@ export function openWorkspace(path: string): Promise<void> {
   return invoke<void>("open_workspace", { path });
 }
 
-export function readBoard(workspace: string): Promise<TaskBoard> {
-  return invoke<TaskBoard>("read_board", { workspace });
+export function readBoard(workspace: string, groupId: string): Promise<TaskBoard> {
+  return invoke<TaskBoard>("read_board", { workspace, groupId });
 }
 
 export function loadGroupHistory(groupId: string, workspace: string): Promise<GroupHistory> {

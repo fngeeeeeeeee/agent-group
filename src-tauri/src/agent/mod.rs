@@ -50,9 +50,46 @@ pub fn resolve_adapter(kind: AgentKind, override_path: Option<&str>) -> Result<B
         return Ok(adapter_for(kind, path));
     }
 
-    crate::process::which(kind.exe_name())
+    find_cli(kind)
         .map(|p| adapter_for(kind, p))
         .ok_or_else(|| anyhow::anyhow!("{}", missing_cli(kind)))
+}
+
+pub(crate) fn find_cli(kind: AgentKind) -> Option<PathBuf> {
+    let path = crate::process::which(kind.exe_name());
+    #[cfg(windows)]
+    if path.is_none() && kind == AgentKind::Dsh {
+        return desktop_dsh();
+    }
+    path
+}
+
+#[cfg(windows)]
+fn desktop_dsh() -> Option<PathBuf> {
+    use winreg::{RegKey, enums::*};
+
+    // The Windows installer records custom install locations even without PATH registration.
+    for hive in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+        let root = RegKey::predef(hive);
+        for view in [KEY_WOW64_64KEY, KEY_WOW64_32KEY] {
+            let Ok(apps) = root.open_subkey_with_flags(
+                r"Software\Microsoft\Windows\CurrentVersion\Uninstall", KEY_READ | view,
+            ) else { continue };
+            for name in apps.enum_keys().flatten() {
+                let Ok(app) = apps.open_subkey(name) else { continue };
+                if app.get_value::<String, _>("DisplayName").as_deref().ok() != Some("DeepSeek Harness") {
+                    continue;
+                }
+                let Ok(location) = app.get_value::<String, _>("InstallLocation") else { continue };
+                let dir = PathBuf::from(location);
+                let cli = dir.join("resources/runtime/cli/bin/dsh.cmd");
+                if dir.is_absolute() && dir.join("DeepSeek Harness.exe").is_file() && cli.is_file() {
+                    return Some(cli);
+                }
+            }
+        }
+    }
+    None
 }
 
 pub(crate) fn missing_cli(kind: AgentKind) -> String {

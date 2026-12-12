@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Button } from "@astryxdesign/core/Button";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { Layout } from "@astryxdesign/core/Layout";
-import { AGENTS } from "../types";
+import { AGENTS, workspaceLocked } from "../types";
 import type { AgentKind, Group } from "../types";
 import { IconFolder, IconMore, IconUsers } from "../ui/icons";
 
@@ -73,7 +73,8 @@ export default function GroupHeader({
           size="sm"
           icon={<IconFolder size={14} />}
           onClick={onPickWorkspace}
-          tooltip={group.workspace || "这个群的所有 agent 都在这里干活"}
+          isDisabled={workspaceLocked(group)}
+          tooltip={workspaceLocked(group) ? "结束当前任务后可切换工作文件夹" : group.workspace || "这个群的所有 agent 都在这里干活"}
         />
       </div>
 

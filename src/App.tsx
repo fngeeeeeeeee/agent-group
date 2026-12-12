@@ -142,7 +142,7 @@ export default function App() {
           <>
             <div className="ag-col-head">
               <ColTitle text="任务板" />
-              {a && <Count text=".group/任务板.md" />}
+              {a && <Count text="任务板.md" />}
             </div>
             {a ? (
               <BoardPanel

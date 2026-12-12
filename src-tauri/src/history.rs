@@ -1,6 +1,5 @@
 //! 每个群单独保存桌面会话。工作区的 Markdown 仍供 agent 阅读。
 
-use std::fmt::Write as _;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufWriter, Write as _};
 use std::path::{Path, PathBuf};
@@ -112,12 +111,7 @@ fn archive_dir() -> PathBuf {
 }
 
 fn archive_path(dir: &Path, group_id: &str) -> PathBuf {
-    // 编码为单个文件名，避免 Windows 路径和大小写别名。
-    let mut name = String::from("group-");
-    for byte in group_id.bytes() {
-        let _ = write!(name, "{byte:02x}");
-    }
-    dir.join(name + ".json")
+    dir.join(crate::workspace::group_key(group_id) + ".json")
 }
 
 fn read(path: &Path, group_id: &str) -> Result<Option<History>> {
@@ -140,16 +134,32 @@ pub fn load(group_id: &str, workspace: &str) -> Result<HistoryView> {
         None => {
             let mut history = History::empty(group_id);
             if !workspace.is_empty() {
-                history.messages = read_legacy(&Workspace::new(workspace))?;
+                history.messages = read_legacy(&Workspace::for_group(workspace, group_id)?)?;
             }
             history
         }
     };
-    // A live-only parallel batch can wait for a single-task retry without a saved retry checkpoint.
+    let interrupted_retry = history.has_interrupted_retry();
     if matches!(history.state, SessionState::Running | SessionState::Paused)
         || (history.state == SessionState::WaitingDecision && history.retry.is_none())
     {
-        history.state = SessionState::Interrupted;
+        history.state = if interrupted_retry {
+            SessionState::WaitingDecision
+        } else {
+            SessionState::Interrupted
+        };
+    }
+    if interrupted_retry {
+        history.messages.push(Message {
+            kind: MessageKind::System,
+            ts: Local::now().timestamp_millis(),
+            from: "系统".into(),
+            agent_id: None,
+            role: None,
+            text: "上次重试被中断，执行结果待确认。请先检查工作目录和运行日志，再决定重试或结束。".into(),
+            meta: None,
+            error: true,
+        });
     }
     let pending_native = if history.state == SessionState::Interrupted && history.native_continuation.is_some() {
         history.last_native
@@ -162,6 +172,13 @@ pub fn load(group_id: &str, workspace: &str) -> Result<HistoryView> {
         can_retry: matches!(history.state, SessionState::Error | SessionState::WaitingDecision) && history.retry.is_some(),
         pending_native,
     })
+}
+
+impl History {
+    fn has_interrupted_retry(&self) -> bool {
+        matches!(self.state, SessionState::Running | SessionState::Paused)
+            && self.retry.is_some() && self.native_continuation.is_none()
+    }
 }
 
 pub struct Recorder {
@@ -199,11 +216,12 @@ impl Recorder {
     }
 
     pub fn open_retry(group_id: &str) -> Result<(Self, RetryCheckpoint)> {
-        let mut recorder = Self::open(&archive_dir(), group_id)?;
-        if !matches!(recorder.history.state, SessionState::Error | SessionState::WaitingDecision) {
+        let recorder = Self::open(&archive_dir(), group_id)?;
+        if !matches!(recorder.history.state, SessionState::Error | SessionState::WaitingDecision)
+            && !recorder.history.has_interrupted_retry() {
             bail!("当前会话没有可重试的失败调用");
         }
-        let checkpoint = recorder.history.retry.take().context("找不到失败调用的重试存档")?;
+        let checkpoint = recorder.history.retry.clone().context("找不到失败调用的重试存档")?;
         Ok((recorder, *checkpoint))
     }
 
@@ -214,7 +232,7 @@ impl Recorder {
 
     pub fn end_native_failure(group_id: &str) -> Result<()> {
         let mut recorder = Self::open(&archive_dir(), group_id)?;
-        if recorder.history.state != SessionState::WaitingDecision {
+        if recorder.history.state != SessionState::WaitingDecision && !recorder.history.has_interrupted_retry() {
             bail!("会话已经切换");
         }
         recorder.history.state = SessionState::Stopped;
@@ -223,7 +241,7 @@ impl Recorder {
     }
 
     pub fn open_native_continuation(group_id: &str, session_id: &str, turn_id: &str) -> Result<(Self, RetryCheckpoint)> {
-        let mut recorder = Self::open(&archive_dir(), group_id)?;
+        let recorder = Self::open(&archive_dir(), group_id)?;
         if !matches!(recorder.history.state, SessionState::Running | SessionState::Paused)
             || recorder.history.last_native.as_ref().is_none_or(|session| {
                 session.session_id != session_id || session.turn_id != turn_id
@@ -231,13 +249,12 @@ impl Recorder {
         {
             bail!("没有可交还的原生会话存档");
         }
-        let checkpoint = recorder.history.native_continuation.take().context("存档里没有待交还答复")?;
+        let checkpoint = recorder.history.native_continuation.clone().context("存档里没有待交还答复")?;
         Ok((recorder, *checkpoint))
     }
 
     pub fn begin_native_continuation(&mut self) -> Result<()> {
         self.history.state = SessionState::Running;
-        self.history.native_continuation = None;
         self.save()
     }
 
@@ -267,7 +284,10 @@ impl Recorder {
         match event {
             GroupEvent::State { state, retry, .. } => {
                 self.history.state = *state;
-                self.history.retry = retry.clone();
+                if !matches!(state, SessionState::Running | SessionState::Paused) {
+                    self.history.retry = retry.clone();
+                    self.history.native_continuation = None;
+                }
             }
             GroupEvent::Message {
                 from,
@@ -278,6 +298,11 @@ impl Recorder {
                 error,
                 ..
             } => {
+                // Commit the reply and retire its recovery point in one archive replacement.
+                if agent.is_some() {
+                    self.history.retry = None;
+                    self.history.native_continuation = None;
+                }
                 self.history.messages.push(Message {
                     kind: if agent.is_some() {
                         MessageKind::Agent
@@ -313,6 +338,9 @@ impl Recorder {
                 reason,
                 ..
             } => {
+                if *reason == "thinking" && let Some(retry) = &mut self.history.retry {
+                    retry.reserve_attempt(*call);
+                }
                 self.history.turn = Some(Turn {
                     from: *from,
                     to: *to,
@@ -324,8 +352,8 @@ impl Recorder {
             GroupEvent::Native { session, continuation, .. } => {
                 if let Some(session) = session {
                     self.history.last_native = Some(session.clone());
+                    self.history.native_continuation = continuation.clone();
                 }
-                self.history.native_continuation = continuation.clone();
             }
             GroupEvent::Agent { .. } | GroupEvent::Board { .. } | GroupEvent::Parallel { .. } => return None,
         }
@@ -426,6 +454,42 @@ fn parse_legacy(md: &str) -> Vec<Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn interrupted_recovery_keeps_checkpoint_until_reply_is_saved() {
+        let dir = std::env::temp_dir().join(format!("group-test-{}", uuid::Uuid::new_v4()));
+        let mut recorder = Recorder::open(&dir, "g").unwrap();
+        let mut data = serde_json::json!({
+            "job": {"group_id":"g", "workspace":"ws", "task":"test", "members":[],
+                "max_rounds":3, "max_calls":5, "per_call_timeout_secs":60, "max_duration_secs":90},
+            "call": {"agent":"codex", "sender":"user", "message":"test", "rounds":1,
+                "calls":1, "elapsed":{"secs":2,"nanos":0}}
+        });
+        recorder.history.retry = Some(serde_json::from_value(data.clone()).unwrap());
+        recorder.begin_retry().unwrap();
+        recorder.record(&GroupEvent::State {
+            group_id: "g".into(), state: SessionState::Running, can_retry: false, retry: None,
+        });
+        let reload = || read(&archive_path(&dir, "g"), "g").unwrap().unwrap();
+        assert!(reload().has_interrupted_retry());
+        data["call"]["completed_reply"] = serde_json::json!("@done OK");
+        recorder.history.native_continuation = Some(serde_json::from_value(data).unwrap());
+        recorder.begin_native_continuation().unwrap();
+        recorder.record(&GroupEvent::Native {
+            group_id: "g".into(), session: None, continuation: None,
+        });
+        assert!(reload().native_continuation.is_some());
+        assert!(!reload().has_interrupted_retry());
+        recorder.record(&GroupEvent::Message {
+            group_id: "g".into(), from: "Codex".into(), agent: Some(AgentKind::Codex),
+            role: Some("leader"), text: "@done OK".into(), meta: None, error: false,
+        });
+        let saved = reload();
+        assert!(saved.retry.is_none() && saved.native_continuation.is_none());
+        assert_eq!(saved.messages.len(), 1);
+        drop(recorder);
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn legacy_history_stops_before_the_first_archived_task() {

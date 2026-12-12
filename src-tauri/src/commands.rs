@@ -33,7 +33,7 @@ pub async fn detect_clis() -> Vec<CliStatus> {
     let mut out = Vec::with_capacity(ALL_KINDS.len());
 
     for kind in ALL_KINDS {
-        let program = process::which(kind.exe_name());
+        let program = agent::find_cli(kind);
 
         let (version, detail, ok) = match &program {
             None => (None, agent::missing_cli(kind), false),
@@ -103,12 +103,13 @@ pub fn open_workspace(path: String) -> Result<(), String> {
 
 /// 切群或启动时把磁盘上的任务板读回来；没有文件就给空板。
 #[tauri::command]
-pub fn read_board(workspace: String) -> TaskBoard {
-    let ws = Workspace::new(PathBuf::from(&workspace));
-    match ws.read_taskboard() {
-        Ok(Some(md)) => board::parse(&md),
-        _ => TaskBoard::default(),
-    }
+pub fn read_board(workspace: String, group_id: Option<String>) -> Result<TaskBoard, String> {
+    let ws = match group_id {
+        Some(id) => Workspace::for_group(workspace, &id).map_err(|e| e.to_string())?,
+        None => Workspace::new(workspace),
+    };
+    Ok(ws.read_taskboard().map_err(|e| e.to_string())?
+        .map(|md| board::parse(&md)).unwrap_or_default())
 }
 
 /// 读取上次桌面会话和消息。
@@ -250,11 +251,11 @@ mod tests {
         )
         .unwrap();
 
-        let b = read_board(dir.display().to_string());
+        let b = read_board(dir.display().to_string(), None).unwrap();
         assert_eq!(b.goal, "做点事");
         assert_eq!(b.doing, vec!["写代码"]);
 
-        let empty = read_board("Z:/definitely/not/here".into());
+        let empty = read_board("Z:/definitely/not/here".into(), None).unwrap();
         assert_eq!(empty, TaskBoard::default());
     }
 }

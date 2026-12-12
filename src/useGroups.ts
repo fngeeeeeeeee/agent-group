@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import * as api from "./api";
 import { runDemo } from "./demo";
 import type { DemoCtl, DemoEmit } from "./demo";
@@ -11,6 +12,7 @@ import {
   KINDS,
   groupName,
   initialMembers,
+  workspaceLocked,
 } from "./types";
 import type {
   AgentKind,
@@ -336,26 +338,40 @@ export function useGroups() {
     [groups, activeId, limits, bypass, nativeClients],
   );
 
-  const saveWarned = useRef(false);
+  const pendingSave = useRef(Promise.resolve());
+
+  useLayoutEffect(() => {
+    if (!api.IS_TAURI || !hydrated) return;
+    const save = () => api.saveConfig(JSON.parse(persistJson) as Config);
+    pendingSave.current = pendingSave.current.then(save, save);
+    void pendingSave.current.catch((error) => {
+      const target = activeIdRef.current;
+      if (target) say(target, `配置保存失败：${String(error)}`, true);
+      else setBootError(`配置保存失败：${String(error)}`);
+    });
+  }, [persistJson, hydrated, say]);
 
   useEffect(() => {
-    if (!api.IS_TAURI || !hydrated) return;
-    const t = setTimeout(() => {
-      void api.saveConfig(JSON.parse(persistJson) as Config).catch((e) => {
-        if (saveWarned.current) return;
-        saveWarned.current = true;
-        const target = activeIdRef.current;
-        if (target) {
-          say(
-            target,
-            `配置没能存到磁盘：${String(e)}。现在能正常用，但重启后群和成员会丢。`,
-            true,
-          );
+    if (!api.IS_TAURI) return;
+    let closing = false;
+    const listener = getCurrentWindow().onCloseRequested(async (event) => {
+      if (closing) return event.preventDefault();
+      closing = true;
+      try {
+        let saving;
+        do {
+          saving = pendingSave.current;
+          await saving;
+        } while (saving !== pendingSave.current);
+      } catch {
+        if (!window.confirm("配置保存失败，退出将丢失最近的修改。仍要退出吗？")) {
+          event.preventDefault();
+          closing = false;
         }
-      });
-    }, 500);
-    return () => clearTimeout(t);
-  }, [persistJson, hydrated, say]);
+      }
+    });
+    return () => { void listener.then((unlisten) => unlisten()); };
+  }, []);
 
   const ctlRefs = useRef<Map<string, DemoCtl>>(new Map());
 
@@ -378,7 +394,7 @@ export function useGroups() {
     if (!api.IS_TAURI || !activeGroupId || !activeWorkspace) return;
     let cancelled = false;
     void api
-      .readBoard(activeWorkspace)
+      .readBoard(activeWorkspace, activeGroupId)
       .then((b) => {
         if (!cancelled) patch(activeGroupId, () => ({ board: b }));
       })
@@ -527,7 +543,7 @@ export function useGroups() {
 
   const setGroupWorkspace = useCallback(
     (gid: string, workspace: string) =>
-      patch(gid, () => ({ workspace, updatedAt: Date.now() })),
+      patch(gid, (group) => workspaceLocked(group) ? {} : { workspace, board: EMPTY_BOARD, updatedAt: Date.now() }),
     [patch],
   );
 
@@ -540,7 +556,8 @@ export function useGroups() {
       try {
         const picked = await api.pickWorkspace();
         if (!picked) return;
-        if (picked !== groupsRef.current.find((g) => g.id === gid)?.workspace) {
+        const group = groupsRef.current.find((g) => g.id === gid);
+        if (group && !workspaceLocked(group) && picked !== group.workspace) {
           setGroupWorkspace(gid, picked);
           say(gid, `工作文件夹已切换到 ${picked}`);
         }

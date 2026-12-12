@@ -14,11 +14,61 @@ pub const RUNS_DIR: &str = "runs";
 
 pub struct Workspace {
     root: PathBuf,
+    relative: String,
+}
+
+pub(crate) fn group_key(id: &str) -> String {
+    use std::fmt::Write as _;
+    let mut key = String::from("group-");
+    for byte in id.bytes() {
+        let _ = write!(key, "{byte:02x}");
+    }
+    key
 }
 
 impl Workspace {
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self { root: root.into(), relative: GROUP_DIR.into() }
+    }
+
+    pub fn for_group(root: impl Into<PathBuf>, id: &str) -> io::Result<Self> {
+        let mut ws = Self::new(root);
+        let key = group_key(id);
+        let relative = format!("{GROUP_DIR}/{key}");
+        if !ws.root.join(&relative).exists()
+            && (ws.chat_path().is_file() || ws.taskboard_path().is_file())
+            && ws.owns_legacy_files(&key)?
+        {
+            return Ok(ws);
+        }
+        ws.relative = relative;
+        Ok(ws)
+    }
+
+    // Bind old flat files once. Ambiguous shared histories stay in place for manual review.
+    fn owns_legacy_files(&self, key: &str) -> io::Result<bool> {
+        use std::io::Read;
+        let path = self.group_dir().join("legacy-owner");
+        let mut file = fs::OpenOptions::new().read(true).write(true)
+            .create(true).truncate(false).open(path)?;
+        file.lock()?;
+        let mut owner = String::new();
+        file.read_to_string(&mut owner)?;
+        if owner.is_empty() {
+            let config = crate::config::load().map_err(io::Error::other)?;
+            let root = self.root.canonicalize()?;
+            let mut groups = config.groups.iter().filter(|group| {
+                group.workspace.as_ref().and_then(|p| fs::canonicalize(p).ok()).as_ref() == Some(&root)
+            });
+            owner = match (groups.next(), groups.next()) {
+                (Some(group), None) => group_key(&group.id),
+                (None, _) => key.to_owned(),
+                _ => "shared".into(),
+            };
+            file.write_all(owner.as_bytes())?;
+            file.sync_data()?;
+        }
+        Ok(owner == key)
     }
 
     pub fn root(&self) -> &Path {
@@ -26,7 +76,7 @@ impl Workspace {
     }
 
     pub fn group_dir(&self) -> PathBuf {
-        self.root.join(GROUP_DIR)
+        self.root.join(&self.relative)
     }
 
     pub fn chat_path(&self) -> PathBuf {
@@ -47,11 +97,11 @@ impl Workspace {
 
     /// prompt 里引用的相对路径，统一用正斜杠，四个 CLI 都能识别。
     pub fn rel_chat(&self) -> String {
-        format!("{GROUP_DIR}/{CHAT_MD}")
+        format!("{}/{CHAT_MD}", self.relative)
     }
 
     pub fn rel_taskboard(&self) -> String {
-        format!("{GROUP_DIR}/{TASKBOARD_MD}")
+        format!("{}/{TASKBOARD_MD}", self.relative)
     }
 
     /// 建目录并补上缺失的模板文件；已存在的不覆盖。
@@ -155,6 +205,33 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         Workspace::new(dir)
+    }
+
+    #[test]
+    fn groups_sharing_a_root_keep_separate_context_and_logs() {
+        let root = temp_ws("groups");
+        let a = Workspace::for_group(root.root(), "../A").unwrap();
+        let b = Workspace::for_group(root.root(), "../a").unwrap();
+        a.ensure_layout("alpha").unwrap();
+        b.ensure_layout("beta").unwrap();
+        assert!(a.group_dir().starts_with(root.group_dir()));
+        assert_ne!(a.runs_dir(), b.runs_dir());
+        assert!(!fs::read_to_string(b.chat_path()).unwrap().contains("alpha"));
+        assert!(!a.read_taskboard().unwrap().unwrap().contains("beta"));
+        assert_eq!(root.root().join(a.rel_taskboard()), a.taskboard_path());
+    }
+
+    #[test]
+    fn legacy_files_belong_to_only_one_group() {
+        let root = temp_ws("legacy-group");
+        root.ensure_layout("old").unwrap();
+        fs::write(root.group_dir().join("legacy-owner"), group_key("old")).unwrap();
+        let new = Workspace::for_group(root.root(), "new").unwrap();
+        assert!(new.read_taskboard().unwrap().is_none());
+        new.ensure_layout("new").unwrap();
+        let old = Workspace::for_group(root.root(), "old").unwrap();
+        assert_eq!(old.chat_path(), root.chat_path());
+        assert!(old.read_taskboard().unwrap().unwrap().contains("old"));
     }
 
     #[test]

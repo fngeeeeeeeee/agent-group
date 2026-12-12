@@ -84,6 +84,10 @@ struct RetryCall {
 }
 
 impl RetryCheckpoint {
+    pub(crate) fn reserve_attempt(&mut self, call: u32) {
+        self.call.calls = self.call.calls.max(call);
+    }
+
     fn prepare(mut self, request: ChatRetry) -> Result<Self, String> {
         if self.job.group_id != request.group_id || self.job.workspace != request.workspace {
             return Err("请切回这次会话原来的工作文件夹后重试".into());
@@ -254,9 +258,10 @@ impl Sessions {
 
 pub fn start(app: AppHandle, sessions: Sessions, job: ChatStart) -> Result<(), String> {
     validate(&job)?;
+    let ws = Workspace::for_group(&job.workspace, &job.group_id)
+        .map_err(|e| format!("无法确定群工作目录：{e}"))?;
     let handle = sessions.begin(&job.group_id)?;
     let gid = job.group_id.clone();
-    let ws = Workspace::new(&job.workspace);
     let recorder = match Recorder::start(&gid, &ws, &job.task) {
         Ok(recorder) => recorder,
         Err(error) => {
@@ -426,16 +431,21 @@ fn emit_board(sink: &Sink, gid: &str, ws: &Workspace, last: &mut Option<crate::b
 
 async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall>) {
     let gid = job.group_id.clone();
-    let ws = Workspace::new(PathBuf::from(&job.workspace));
-
-    if let Err(e) = ws.ensure_layout(&job.task) {
-        say(&sink, &gid, format!("无法准备工作区 .group 目录：{e}"), true);
-        match retry {
-            Some(call) => set_retryable_failure(&sink, &job, call, false),
-            None => set_state(&sink, &gid, SessionState::Error),
+    let workspace = Workspace::for_group(&job.workspace, &gid).and_then(|ws| {
+        ws.ensure_layout(&job.task)?;
+        Ok(ws)
+    });
+    let ws = match workspace {
+        Ok(ws) => ws,
+        Err(e) => {
+            say(&sink, &gid, format!("无法准备工作区 .group 目录：{e}"), true);
+            match retry {
+                Some(call) => set_retryable_failure(&sink, &job, call, false),
+                None => set_state(&sink, &gid, SessionState::Error),
+            }
+            return;
         }
-        return;
-    }
+    };
     if retry.is_none() {
         if let Err(e) = ws.append_task(&job.task) {
             say(&sink, &gid, format!("写入群聊记录失败：{e}"), true);
@@ -493,7 +503,7 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
 
     loop {
         // 暂停只在两次调用之间生效：当前这次调用跑完再停
-        if handle.paused.load(Ordering::Relaxed) {
+        if handle.paused.load(Ordering::Relaxed) && elapsed() < Duration::from_secs(job.max_duration_secs) {
             if !pause_announced {
                 pause_announced = true;
                 set_state(&sink, &gid, SessionState::Paused);
@@ -605,7 +615,8 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
             system: Some(system),
             cwd: ws.root().to_path_buf(),
             model: spec.model.clone(),
-            timeout: Duration::from_secs(job.per_call_timeout_secs),
+            timeout: Duration::from_secs(job.per_call_timeout_secs)
+                .min(Duration::from_secs(job.max_duration_secs).saturating_sub(elapsed())),
             bypass: job.bypass,
         };
 
@@ -800,7 +811,7 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
 
 fn read_headless_reply(adapter: &dyn agent::AgentAdapter, out: &process::RunOutput, req: &AgentRequest) -> anyhow::Result<(String, String)> {
     if out.timed_out {
-        anyhow::bail!("这次调用超过 {} 秒，已终止进程树。", req.timeout.as_secs());
+        anyhow::bail!("已用完本次可用时间（{:.1} 秒），已终止进程树。", req.timeout.as_secs_f64());
     }
     let answer = adapter.extract_final(out)?;
     if out.exit != Some(0) {
@@ -1067,7 +1078,7 @@ mod tests {
         let right = std::fs::read_to_string(root.join("right-input.txt")).unwrap();
         assert!(left.contains("review-a") && !left.contains("review-b"));
         assert!(right.contains("review-b") && !right.contains("review-a"));
-        assert!(std::fs::read_dir(Workspace::new(&root).runs_dir()).unwrap().any(|entry| {
+        assert!(std::fs::read_dir(Workspace::for_group(&root, "g1").unwrap().runs_dir()).unwrap().any(|entry| {
             entry.ok().and_then(|entry| std::fs::read_to_string(entry.path()).ok())
                 .is_some_and(|log| log.contains("exit: Some(7)"))
         }));
@@ -1131,7 +1142,7 @@ mod tests {
         )));
 
         // 群聊记录落在工作区里，两种 CLI 的答复都写进去了
-        let chat = std::fs::read_to_string(PathBuf::from(&ws).join(".group").join("chat.md")).unwrap();
+        let chat = std::fs::read_to_string(Workspace::for_group(&ws, "g1").unwrap().chat_path()).unwrap();
         assert!(chat.contains("@Codex go"));
         assert!(chat.contains("@Claude ok"));
     }
@@ -1165,6 +1176,26 @@ mod tests {
             .last();
         assert_eq!(last_calls, Some(1));
         assert_eq!(states_of(&evs).last(), Some(&SessionState::Stopped));
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn total_budget_caps_an_individual_cli_call() {
+        let root = scratch("duration");
+        let script = root.join("slow.cmd");
+        std::fs::write(&script, "@echo off\r\nping.exe -n 10 127.0.0.1 >nul\r\n").unwrap();
+        let mut member = spec("Claude", AgentKind::Claude, true);
+        member.cli_path = Some(script.display().to_string());
+        let mut job = job(vec![member]);
+        job.workspace = root.display().to_string();
+        job.max_duration_secs = 1;
+        let sink = test_sink();
+        tokio::time::timeout(Duration::from_secs(5), run(
+            sink.clone(), job, handle(false, false), None,
+        )).await.expect("the total budget must cut off the slow CLI");
+        assert!(events_of(&sink).iter().any(|event| matches!(event,
+            GroupEvent::Message { text, error: true, .. } if text.contains("可用时间")
+        )));
     }
 
     #[cfg(windows)]
@@ -1219,7 +1250,7 @@ mod tests {
         })));
         assert_eq!(states_of(&events).last(), Some(&SessionState::Done));
         assert_eq!(answers_of(&events), vec![("Claude".into(), "@done repaired".into())]);
-        let chat = std::fs::read_to_string(Workspace::new(root).chat_path()).unwrap();
+        let chat = std::fs::read_to_string(Workspace::for_group(root, "g1").unwrap().chat_path()).unwrap();
         assert_eq!(chat.matches(crate::workspace::ARCHIVE_MARKER).count(), 1);
     }
 

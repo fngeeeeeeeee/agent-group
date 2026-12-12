@@ -88,7 +88,7 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if window.label() == "main" {
-                if let tauri::WindowEvent::CloseRequested { .. } = event {
+                if let tauri::WindowEvent::Destroyed = event {
                     window.app_handle().exit(0);
                 }
             }

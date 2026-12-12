@@ -156,6 +156,11 @@ export type Group = {
   updatedAt: number;
 };
 
+export function workspaceLocked(group: Group): boolean {
+  return group.session === "running" || group.session === "paused"
+    || group.session === "waiting_decision" || Boolean(group.nativeArchived);
+}
+
 export type RunOnceResult = {
   text: string;
   log: string;
