@@ -4,7 +4,10 @@ import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { Layout } from "@astryxdesign/core/Layout";
 import { AGENTS, workspaceLocked } from "../types";
 import type { AgentKind, Group } from "../types";
-import { IconFolder, IconMore, IconUsers } from "../ui/icons";
+import { Stack } from "../ui/Avatar";
+import { joinedKinds } from "./AgentRow";
+import { LABEL } from "./SessionBar";
+import { IconMore } from "../ui/icons";
 
 type Props = {
   group: Group;
@@ -38,7 +41,8 @@ export default function GroupHeader({
   }
 
   return (
-    <header className="ag-grouphead">
+    <header className="chat-head">
+      <div className="g-head-main">
       {renaming ? (
         <input
           className="ag-grouphead-input"
@@ -56,36 +60,21 @@ export default function GroupHeader({
           }}
         />
       ) : (
-        <h1 className="ag-grouphead-title" title={title}>
+        <h1 className="g-head-name" title={title}>
           {title}
         </h1>
       )}
 
-      <span className="ag-grouphead-meta">
-        {memberCount > 0 ? `${memberCount} 位成员` : "还没有成员"}
-        {leader ? ` · ${AGENTS[leader].name} 是 Leader` : ""}
-      </span>
-
-      <div className="ag-grouphead-workspace">
-        <Button
-          label={group.workspace || "选择工作文件夹"}
-          variant="ghost"
-          size="sm"
-          icon={<IconFolder size={14} />}
-          onClick={onPickWorkspace}
-          isDisabled={workspaceLocked(group)}
-          tooltip={workspaceLocked(group) ? "结束当前任务后可切换工作文件夹" : group.workspace || "这个群的所有 agent 都在这里干活"}
-        />
+        <button className="g-head-path" onClick={onPickWorkspace} disabled={workspaceLocked(group)}
+          title={workspaceLocked(group) ? "结束当前任务后可切换工作文件夹" : group.workspace || "选择工作文件夹"}>
+          {group.workspace || "选择工作文件夹"}
+        </button>
       </div>
-
-      <Button
-        label="成员"
-        variant="secondary"
-        size="sm"
-        icon={<IconUsers size={14} />}
-        onClick={onOpenMembers}
-      />
-
+      <button className="chat-head-right" onClick={onOpenMembers} aria-label="成员"
+        title={leader ? `成员管理 · ${AGENTS[leader].name} 是 Leader` : "成员管理"}>
+        <Stack kinds={joinedKinds(group.members)} />
+        <span className="member-count">{memberCount ? `${memberCount} 位成员 · ${LABEL[group.session]}` : "添加成员"}</span>
+      </button>
       <button
         type="button"
         className="ag-iconbtn"

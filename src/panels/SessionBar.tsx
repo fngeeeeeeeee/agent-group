@@ -1,6 +1,4 @@
 import { Badge } from "@astryxdesign/core/Badge";
-import { Button } from "@astryxdesign/core/Button";
-import { IS_TAURI } from "../api";
 import { AGENTS } from "../types";
 import type { SessionState, TurnInfo } from "../types";
 
@@ -15,7 +13,7 @@ type Props = {
   onRetry?: () => void;
 };
 
-const LABEL: Record<SessionState, string> = {
+export const LABEL: Record<SessionState, string> = {
   idle: "未开始",
   running: "运行中",
   paused: "已暂停",
@@ -54,74 +52,29 @@ export default function SessionBar({
 
   return (
     <div className="ag-sessionbar">
-      <Badge variant={VARIANT[session]} label={LABEL[session]} />
-
-      {session === "interrupted" ? (
-        <span style={{ fontSize: "var(--font-size-xs)", color: "var(--color-text-secondary)" }}>
-          {turn
-            ? `上次停在第 ${turn.round} 轮 · 第 ${turn.call} 次调用 · ${AGENTS[turn.from].name}${turn.to ? ` → ${AGENTS[turn.to].name}` : ""}`
-            : "上次在会话结束前退出了应用"}
-        </span>
-      ) : active ? (
-        <span style={{ fontSize: "var(--font-size-xs)", color: "var(--color-text-secondary)" }}>
-          {turn ? (
-            <>
-              第 {turn.round} 轮 · 第 {turn.call} 次调用 · {AGENTS[turn.from].name}
-              {turn.to ? ` → ${AGENTS[turn.to].name}` : " 决策中"}
-            </>
-          ) : (
-            "准备中…"
-          )}
-        </span>
-      ) : missing.length > 0 ? (
-        <span style={{ fontSize: "var(--font-size-xs)", color: "var(--color-text-secondary)" }}>
-          还差：{missing.join(" · ")}
-        </span>
-      ) : (
-        <span style={{ fontSize: "var(--font-size-xs)", color: "var(--color-text-secondary)" }}>
-          {IS_TAURI ? "就绪" : "演示模式：可在这里暂停 / 继续 / 终止"}
-        </span>
+      {(session === "interrupted" || missing.length > 0 || active || session === "waiting_decision" || session === "error") && (
+        <div className="turn-info">
+          <Badge variant={VARIANT[session]} label={LABEL[session]} />
+          <span>{(active || session === "interrupted") && turn
+            ? `${AGENTS[turn.from].name}${turn.to ? " → " + AGENTS[turn.to].name : ""} · 第 ${turn.round} 轮`
+            : missing.length ? "还差 " + missing.join(" · ") : ""}</span>
+        </div>
       )}
-
       <div style={{ marginLeft: "auto", display: "flex", gap: "var(--spacing-2)" }}>
         {(session === "error" || session === "waiting_decision") && onRetry && (
-          <Button
-            label="重试"
-            variant="primary"
-            size="sm"
-            tooltip="从失败的 CLI 调用继续"
-            onClick={onRetry}
-          />
+          <button className="btn" title="从失败的 CLI 调用继续" onClick={onRetry}>重试</button>
         )}
         {session === "waiting_decision" && (
-          <Button label="结束群聊" variant="ghost" size="sm" onClick={onStop} />
+          <button className="btn danger" onClick={onStop}>结束群聊</button>
         )}
         {session === "running" && (
-          <Button
-            label="暂停"
-            variant="secondary"
-            size="sm"
-            isDisabled={!canControl}
-            onClick={onPause}
-          />
+          <button className="btn" disabled={!canControl} onClick={onPause}>暂停</button>
         )}
         {session === "paused" && (
-          <Button
-            label="继续"
-            variant="primary"
-            size="sm"
-            isDisabled={!canControl}
-            onClick={onResume}
-          />
+          <button className="btn" disabled={!canControl} onClick={onResume}>继续</button>
         )}
         {active && (
-          <Button
-            label="终止"
-            variant="destructive"
-            size="sm"
-            isDisabled={!canControl}
-            onClick={onStop}
-          />
+          <button className="btn danger" disabled={!canControl} onClick={onStop}>终止</button>
         )}
       </div>
     </div>

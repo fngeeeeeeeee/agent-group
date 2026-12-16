@@ -26,7 +26,7 @@ export default function App() {
   const [settings, setSettings] = useState(false);
 
   const a = g.active;
-  const running = a ? (KINDS.find((k) => a.runtime[k] === "running") ?? null) : null;
+  const running = a?.session === "running" ? KINDS.filter(k => a.runtime[k] === "running") : [];
 
   // 右键菜单：输入框里交给系统自带的编辑菜单，其余位置换成应用自己的选项
   function buildMenu(e: MouseEvent): MenuItem[] | null {
@@ -72,8 +72,8 @@ export default function App() {
         top={(boardVisible, toggleBoard) => (
           <TopBar
             detecting={g.detecting}
-            calls={a?.usage.calls ?? 0}
-            maxCalls={g.limits.max_calls}
+            ready={g.clis.filter(c => c.ok).length}
+            total={g.clis.length}
             boardVisible={boardVisible}
             onToggleBoard={toggleBoard}
             onDetect={() => void g.detect()}
@@ -83,6 +83,7 @@ export default function App() {
         left={
           <GroupList
             groups={g.groups}
+            clis={g.clis}
             activeId={g.activeId}
             onSelect={g.select}
             onCreate={() => setCreating(true)}
@@ -114,16 +115,6 @@ export default function App() {
                 }}
               />
               <div className="ag-dock">
-                <SessionBar
-                  session={a.session}
-                  turn={a.turn}
-                  missing={g.missing}
-                  canControl
-                  onPause={() => g.pause(a.id)}
-                  onResume={() => g.resume(a.id)}
-                  onStop={() => g.stop(a.id)}
-                  onRetry={IS_TAURI && a.canRetry ? () => void g.retry(a.id) : undefined}
-                />
                 <Composer
                   value={a.draft}
                   target={g.leader}
@@ -141,19 +132,17 @@ export default function App() {
         }
         right={
           <>
-            <div className="ag-col-head">
-              <ColTitle text="任务板" />
-              {a && <Count text="任务板.md" />}
-            </div>
             {a ? (
               <BoardPanel
                 board={a.board}
+                tasks={a.parallelTasks}
                 usage={a.usage}
                 limits={g.limits}
                 onAdjust={() => setSettings(true)}
               />
             ) : (
               <div className="ag-col-body">
+                <h3 className="board-head">任务板</h3>
                 <p className="ag-panel-hint" style={{ padding: "var(--spacing-3)" }}>
                   建群之后，这里会显示当前群的目标、进度和限额。
                 </p>
@@ -164,6 +153,21 @@ export default function App() {
         dock={(resizeHandle) => (
           <RunDock
             messages={a?.messages ?? []}
+            running={running}
+            usage={a?.usage}
+            limits={g.limits}
+            controls={a && (
+              <SessionBar
+                  session={a.session}
+                  turn={a.turn}
+                  missing={g.missing}
+                  canControl
+                  onPause={() => g.pause(a.id)}
+                  onResume={() => g.resume(a.id)}
+                  onStop={() => g.stop(a.id)}
+                  onRetry={IS_TAURI && a.canRetry ? () => void g.retry(a.id) : undefined}
+                />
+            )}
             resizeHandle={resizeHandle}
             native={a?.native}
             nativeArchived={a?.nativeArchived}
@@ -213,33 +217,5 @@ export default function App() {
 
       <ContextMenuView menu={menu} onClose={closeMenu} />
     </>
-  );
-}
-
-function ColTitle({ text }: { text: string }) {
-  return (
-    <span
-      style={{
-        fontSize: "var(--font-size-xs)",
-        fontWeight: "var(--font-weight-medium)",
-        letterSpacing: "0.01em",
-      }}
-    >
-      {text}
-    </span>
-  );
-}
-
-function Count({ text }: { text: string }) {
-  return (
-    <span
-      style={{
-        fontFamily: "var(--font-family-code)",
-        fontSize: "var(--font-size-xs)",
-        color: "var(--color-text-secondary)",
-      }}
-    >
-      {text}
-    </span>
   );
 }

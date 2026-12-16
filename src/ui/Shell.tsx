@@ -11,12 +11,12 @@ type Props = {
 };
 
 const STORAGE_KEY = "agent-group.layout";
-const HANDLE_SIZE = 6;
-const OVERLAY_BREAKPOINT = 820;
+const HANDLE_SIZE = 12;
+const OVERLAY_BREAKPOINT = 960;
 const MIN_CHAT = 390;
 const MIN_BOARD = 224;
-const MIN_DOCK = 92;
-const DEFAULT_LAYOUT = { groups: 248, board: 304, dock: 180, boardOpen: true };
+const MIN_DOCK = 112;
+const DEFAULT_LAYOUT = { groups: 252, board: 316, dock: 144, boardOpen: true };
 
 function savedSize(value: unknown, fallback: number) {
   return typeof value === "number" && Number.isFinite(value) ? value : fallback;
@@ -46,7 +46,7 @@ function clamp(size: number, min: number, max: number) {
 
 export default function Shell({ top, left, main, right, dock }: Props) {
   const [layout, setLayout] = useState(readLayout);
-  const [{ width, height }, setViewport] = useState(viewport);
+  const [{ width: viewportWidth, height }, setViewport] = useState(viewport);
   const [overlayOpen, setOverlayOpen] = useState(false);
 
   useEffect(() => {
@@ -67,7 +67,8 @@ export default function Shell({ top, left, main, right, dock }: Props) {
     }
   }, [layout]);
 
-  const narrow = width < OVERLAY_BREAKPOINT;
+  const width = viewportWidth - 24;
+  const narrow = viewportWidth < OVERLAY_BREAKPOINT;
   const inlineBoard = !narrow && layout.boardOpen;
   const overlayBoard = narrow && overlayOpen;
   const boardVisible = inlineBoard || overlayBoard;
@@ -102,6 +103,19 @@ export default function Shell({ top, left, main, right, dock }: Props) {
     document.getElementById("ag-board-toggle")?.focus();
   }
 
+  function moveLight(event: React.PointerEvent<HTMLDivElement>) {
+    if (event.pointerType !== "mouse" || event.buttons || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const body = event.currentTarget;
+    const rect = body.getBoundingClientRect();
+    body.style.setProperty("--tilt-x", `${(.5 - (event.clientY - rect.top) / rect.height) * 1.8}deg`);
+    body.style.setProperty("--tilt-y", `${((event.clientX - rect.left) / rect.width - .5) * 1.8}deg`);
+    const panel = (event.target as Element).closest<HTMLElement>(".ag-col");
+    if (!panel) return;
+    const bounds = panel.getBoundingClientRect();
+    panel.style.setProperty("--mx", `${event.clientX - bounds.left}px`);
+    panel.style.setProperty("--my", `${event.clientY - bounds.top}px`);
+  }
+
   return (
     <div
       className="ag-shell"
@@ -116,8 +130,13 @@ export default function Shell({ top, left, main, right, dock }: Props) {
       }}
     >
       {top(boardVisible, toggleBoard)}
-      <div className="ag-body" data-board={inlineBoard ? "inline" : overlayBoard ? "overlay" : undefined}>
-        <aside id="ag-groups" className="ag-col ag-col--groups" inert={overlayBoard}>{left}</aside>
+      <div className="ag-body" onPointerMove={moveLight}
+        onPointerLeave={e => {
+          e.currentTarget.style.removeProperty("--tilt-x");
+          e.currentTarget.style.removeProperty("--tilt-y");
+        }}
+        data-board={inlineBoard ? "inline" : overlayBoard ? "overlay" : undefined}>
+        <aside id="ag-groups" className="ag-col ag-col--groups side" inert={overlayBoard}>{left}</aside>
         {overlayBoard ? <div /> : (
           <ResizeHandle
             label="调整群列表宽度"
@@ -130,7 +149,7 @@ export default function Shell({ top, left, main, right, dock }: Props) {
             onResize={(size) => resize("groups", size)}
           />
         )}
-        <main className="ag-col ag-main" inert={overlayBoard}>{main}</main>
+        <main className="ag-col ag-main chat" inert={overlayBoard}>{main}</main>
         {inlineBoard && (
           <ResizeHandle
             label="调整任务板宽度"
@@ -144,7 +163,7 @@ export default function Shell({ top, left, main, right, dock }: Props) {
           />
         )}
         {overlayBoard && <div className="ag-board-scrim" aria-hidden="true" onClick={closeOverlay} />}
-        <aside id="ag-board" className="ag-col ag-col--board" aria-label="任务板" hidden={!boardVisible}>
+        <aside id="ag-board" className="ag-col ag-col--board board" aria-label="任务板" hidden={!boardVisible}>
           {right}
         </aside>
       </div>

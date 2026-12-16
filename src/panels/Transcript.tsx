@@ -1,11 +1,12 @@
-import { useLayoutEffect, useRef, type CSSProperties } from "react";
+import { useLayoutEffect, useRef } from "react";
+import { Avatar, agentKey } from "../ui/Avatar";
 import { AGENTS } from "../types";
 import type { AgentKind, ChatMessage, SessionState } from "../types";
 
 type Props = {
   messages: ChatMessage[];
   session: SessionState;
-  running: AgentKind | null;
+  running: AgentKind[];
   ready: { workspace: boolean; members: number; leader: boolean };
 };
 
@@ -14,11 +15,12 @@ export default function Transcript({ messages, session, running, ready }: Props)
   const contentRef = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
 
+  const runningKey = running.join();
   useLayoutEffect(() => {
     const transcript = scrollRef.current;
     if (transcript) transcript.scrollTop = transcript.scrollHeight;
     atBottom.current = true;
-  }, [messages.length, session, running]);
+  }, [messages.length, session, runningKey]);
 
   useLayoutEffect(() => {
     const transcript = scrollRef.current;
@@ -34,22 +36,25 @@ export default function Transcript({ messages, session, running, ready }: Props)
 
   return (
     <div
-      className="ag-transcript"
+      className="messages"
       ref={scrollRef}
       onScroll={({ currentTarget }) => {
         atBottom.current = currentTarget.scrollHeight - currentTarget.clientHeight - currentTarget.scrollTop <= 4;
       }}
     >
-      <div className="ag-transcript-content" ref={contentRef}>
+      <div className="msgs" ref={contentRef}>
         {messages.length === 0 && <Blank ready={ready} />}
         {messages.map((message) => <Message key={message.id} message={message} />)}
-        {session === "running" && (
-          <div className="ag-sysmsg" style={{ color: "var(--color-info)" }}>
-            <span>
-              {running ? `正在等 ${AGENTS[running].name} 回话` : "正在等 Leader 决定下一位"}
-            </span>
-          </div>
-        )}
+        {session === "running" && running.map(kind => (
+          <article key={kind} className="msg agent">
+            <Avatar kind={kind} />
+            <div className="msg-body">
+              <header className="meta"><span className="who">{AGENTS[kind].name}</span>正在运行</header>
+              <div className="bubble"><span className="typing"><i /><i /><i /></span></div>
+            </div>
+          </article>
+        ))}
+        {session === "running" && !running.length && <div className="sys">等待 Leader 分派</div>}
       </div>
     </div>
   );
@@ -58,40 +63,37 @@ export default function Transcript({ messages, session, running, ready }: Props)
 function Message({ message }: { message: ChatMessage }) {
   if (message.kind === "system") {
     return (
-      <div className="ag-sysmsg" data-error={message.error || undefined}>
+      <div className="sys" data-msg-id={message.id} data-error={message.error || undefined}>
         <span>{message.text}</span>
       </div>
     );
   }
 
-  const agent = message.agent
-    ? AGENTS[message.agent]
-    : Object.values(AGENTS).find(({ name, cli }) => name === message.from || cli === message.from);
-  const style = agent ? ({ "--ag-sender-color": agent.color } as CSSProperties) : undefined;
+  const agent = message.agent ?? agentKey(message.from);
   const timestamp = new Date(message.ts);
 
   return (
     <article
-      className="ag-msg"
+      className={`msg ${message.kind}`}
       data-msg-id={message.id}
       data-kind={message.kind}
       data-error={message.error || undefined}
-      style={style}
     >
-      <header className="ag-msg-head">
-        <span className="ag-msg-name">{message.from}</span>
-        {message.role === "leader" && <span className="ag-pill">Leader</span>}
+      <Avatar kind={message.kind === "user" ? "you" : agent} name={message.from} />
+      <div className="msg-body">
+      <header className="meta" title={message.meta}>
+        <span className="who">{message.from}</span>
+        {message.role === "leader" && <span className="role-tag">Leader</span>}
         <time>
           {timestamp.toLocaleTimeString("zh-CN", {
             hour: "2-digit",
             minute: "2-digit",
-            second: "2-digit",
             hour12: false,
           })}
         </time>
       </header>
-      <div className="ag-msg-text"><Body text={message.text} /></div>
-      {message.meta && <div className="ag-msg-meta">{message.meta}</div>}
+      <div className="bubble"><Body text={message.text} /></div>
+      </div>
     </article>
   );
 }
@@ -103,7 +105,7 @@ function Body({ text }: { text: string }) {
     <>
       {parts.map((p, i) =>
         p.startsWith("@") ? (
-          <span key={i} style={{ color: "var(--color-info)" }}>{p}</span>
+          <span key={i} className="at">{p}</span>
         ) : (
           p
         ),
@@ -115,7 +117,7 @@ function Body({ text }: { text: string }) {
 function Blank({ ready }: { ready: Props["ready"] }) {
   const steps = [
     { done: ready.workspace, text: "给这个群选一个工作文件夹，所有 agent 都在里面干活" },
-    { done: ready.members > 0, text: "点群名右边的「成员」，把 agent 拉进这个群" },
+    { done: ready.members > 0, text: "点群名右边的成员头像，把 agent 拉进这个群" },
     { done: ready.leader, text: "指定一位 Leader，由它决定谁先动手" },
     { done: false, text: "在下面说一句目标，群聊就开始运转" },
   ];

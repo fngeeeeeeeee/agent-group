@@ -1,3 +1,4 @@
+import { Avatar } from "../ui/Avatar";
 import { useState } from "react";
 import { IS_TAURI, pickCliPath, verifyDshAccount } from "../api";
 import { AGENTS, KINDS } from "../types";
@@ -84,15 +85,7 @@ export default function AgentRow({
       data-off={off ? "true" : undefined}
       data-checked={checked ? "true" : undefined}
     >
-      <span
-        className="ag-dot"
-        data-state={live === "running" ? "running" : live === "error" ? "error" : undefined}
-        style={
-          onSelect && !checked
-            ? { background: "transparent", boxShadow: `inset 0 0 0 1.5px ${meta.color}` }
-            : { background: meta.color, boxShadow: "none" }
-        }
-      />
+      <Avatar kind={kind} />
 
       {onSelect ? (
         <button

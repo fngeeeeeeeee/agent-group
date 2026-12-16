@@ -1,25 +1,27 @@
+import { Avatar, Stack } from "../ui/Avatar";
 import { AGENTS, groupName } from "../types";
-import type { ChatMessage, Group } from "../types";
+import type { ChatMessage, Group, CliStatus } from "../types";
 import { IconPlus } from "../ui/icons";
 import { joinedKinds } from "./AgentRow";
 
 type Props = {
   groups: Group[];
+  clis: CliStatus[];
   activeId: string | null;
   onSelect: (id: string) => void;
   onCreate: () => void;
 };
 
-export default function GroupList({ groups, activeId, onSelect, onCreate }: Props) {
+export default function GroupList({ clis, groups, activeId, onSelect, onCreate }: Props) {
   const sorted = [...groups].sort((a, b) => b.updatedAt - a.updatedAt);
 
   return (
     <>
-      <div className="ag-col-head">
-        <span className="ag-col-title">群聊</span>
+      <div className="side-head">
+        <span className="side-title">群聊</span>
         <button
           type="button"
-          className="ag-iconbtn"
+          className="side-add"
           onClick={onCreate}
           title="发起群聊"
           aria-label="发起群聊"
@@ -28,7 +30,7 @@ export default function GroupList({ groups, activeId, onSelect, onCreate }: Prop
         </button>
       </div>
 
-      <div className="ag-group-list">
+      <div className="groups">
         {sorted.length === 0 && (
           <p className="ag-group-hint">还没有群。点上面的 ＋ 拉起第一个。</p>
         )}
@@ -36,33 +38,30 @@ export default function GroupList({ groups, activeId, onSelect, onCreate }: Prop
         {sorted.map((g) => {
           const kinds = joinedKinds(g.members);
           const last = g.messages[g.messages.length - 1];
-          const live = g.session === "running" || g.session === "paused";
           return (
             <button
               key={g.id}
               type="button"
-              className="ag-group-row"
-              data-active={g.id === activeId ? "true" : undefined}
+              className={g.id === activeId ? "g-item active" : "g-item"}
+              aria-current={g.id === activeId}
               onClick={() => onSelect(g.id)}
             >
-              <span className="ag-group-name">{groupName(g)}</span>
-              <span className="ag-group-time" data-live={live ? "true" : undefined}>
-                {live ? "运行中" : relTime(g.updatedAt)}
-              </span>
-              <span className="ag-group-sub">
-                <span className="ag-group-dots">
-                  {kinds.length === 0 ? (
-                    <i data-empty="true" />
-                  ) : (
-                    kinds.map((k) => <i key={k} style={{ background: AGENTS[k].color }} />)
-                  )}
+              <span className="g-rail"><i className={`status-dot ${g.session}`} /></span>
+              <span className="g-body">
+                <span className="g-top">
+                  <span className="g-name">{groupName(g)}</span>
+                  <span className="g-time">{relTime(g.updatedAt)}</span>
                 </span>
-                <span className="ag-group-preview">{preview(last)}</span>
+                <span className="g-bottom"><Stack kinds={kinds} /><span className="g-preview">{preview(last)}</span></span>
               </span>
             </button>
           );
         })}
       </div>
+      <footer className="side-foot">
+        <Avatar kind="you" />
+        <div>本机工具<small>{clis.filter(c => c.ok).map(c => AGENTS[c.kind].name).join(" · ") || "等待检测 CLI"}</small></div>
+      </footer>
     </>
   );
 }

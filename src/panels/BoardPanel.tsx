@@ -1,121 +1,59 @@
 import { Button } from "@astryxdesign/core/Button";
 import { ProgressBar } from "@astryxdesign/core/ProgressBar";
-import type { Limits, TaskBoard, Usage } from "../types";
+import type { Limits, TaskBoard, Usage, ParallelTask } from "../types";
+import { Avatar, agentKey } from "../ui/Avatar";
 
 type Props = {
   board: TaskBoard;
   usage: Usage;
   limits: Limits;
+  tasks?: ParallelTask[];
   onAdjust: () => void;
 };
 
-const GROUPS = [
-  { key: "doing", label: "进行中", variant: "info" },
-  { key: "todo", label: "待办", variant: "neutral" },
-  { key: "blocked", label: "阻塞", variant: "error" },
-  { key: "done", label: "已完成", variant: "success" },
+const sections = [
+  ["doing", "进行中"], ["todo", "待办"], ["blocked", "阻塞"], ["done", "已完成"],
 ] as const;
 
-export default function BoardPanel({ board, usage, limits, onAdjust }: Props) {
-  const empty = !board.goal && GROUPS.every((g) => board[g.key].length === 0);
-
+export default function BoardPanel({ board, tasks, usage, limits, onAdjust }: Props) {
+  const total = sections.reduce((n, [key]) => n + board[key].length, 0);
+  const done = board.done.length;
   return (
-    <div className="ag-col-body">
-      <div className="ag-board">
-        <section>
-          <SectionLabel text="目标" />
-          <p
-            style={{
-              margin: "var(--spacing-1) 0 0",
-              fontFamily: "var(--font-family-heading)",
-              fontSize: "var(--font-size-sm)",
-              lineHeight: 1.55,
-              color: board.goal ? "var(--color-text-primary)" : "var(--color-text-secondary)",
-            }}
-          >
-            {board.goal || "还没有目标。在下面说一句要做的事。"}
-          </p>
-        </section>
-
-        <section>
-          <SectionLabel text="进度" />
-          {empty ? (
-            <p
-              style={{
-                margin: "var(--spacing-1) 0 0",
-                fontSize: "var(--font-size-xs)",
-                color: "var(--color-text-secondary)",
-              }}
-            >
-              Leader 开始派活后，这里会跟着任务板更新。
-            </p>
-          ) : (
-            <div style={{ display: "grid", gap: "var(--spacing-3)", marginTop: "var(--spacing-2)" }}>
-              {GROUPS.map((g) => {
-                const items = board[g.key];
-                if (items.length === 0) return null;
-                return (
-                  <div key={g.key} className="ag-task-group">
-                    <div
-                      style={{
-                        display: "flex",
-                        alignItems: "baseline",
-                        justifyContent: "space-between",
-                        gap: "var(--spacing-2)",
-                      }}
-                    >
-                      <span style={{ fontSize: "var(--font-size-xs)" }}>{g.label}</span>
-                      <span
-                        style={{
-                          fontFamily: "var(--font-family-code)",
-                          fontSize: "var(--font-size-xs)",
-                          color: `var(--color-text-${g.variant === "neutral" ? "secondary" : g.variant})`,
-                        }}
-                      >
-                        {items.length}
-                      </span>
-                    </div>
-                    {items.map((it, i) => (
-                      <div key={`${g.key}-${i}`} className="ag-task">
-                        <span
-                          aria-hidden="true"
-                          style={{
-                            marginTop: 6,
-                            width: 5,
-                            height: 5,
-                            flex: "0 0 auto",
-                            borderRadius: "var(--radius-full)",
-                            background:
-                              g.key === "doing"
-                                ? "var(--color-info)"
-                                : g.key === "blocked"
-                                  ? "var(--color-error)"
-                                  : g.key === "done"
-                                    ? "var(--color-success)"
-                                    : "var(--color-neutral)",
-                          }}
-                        />
-                        <span style={{ fontSize: "var(--font-size-xs)", lineHeight: 1.5 }}>{it}</span>
-                      </div>
-                    ))}
+    <>
+      <div className="board-head">
+        <strong className="board-title">任务板</strong>
+        <span className="board-sub">{total ? `${done} / ${total} 完成` : "暂无任务"}</span>
+      </div>
+      <div className="progress" role="progressbar" aria-label="任务完成度" aria-valuenow={done} aria-valuemax={total || 1}>
+        <i style={{ width: (total ? 100 * done / total : 0) + "%" }} />
+      </div>
+      <div className="board-body">
+        <div className="goal"><strong>目标</strong><div>{board.goal || "等待 Leader 更新任务板"}</div></div>
+        {sections.map(([key, label]) => {
+          const items = board[key];
+          if (key === "blocked" && !items.length) return null;
+          return <section key={key}>
+            <div className="sec-title">{label}<span className="n">{items.length}</span></div>
+            {!items.length && <div className="empty">—</div>}
+            {items.map((item, i) => {
+              const matches = tasks?.filter(t => t.task.trim() === item.trim());
+              const owner = matches?.length === 1 ? matches[0].member : undefined;
+              return (
+                <div className={`task ${key}`} key={i}>
+                  <span className="check" aria-hidden="true">{key === "done" ? "✓" : key === "blocked" ? "!" : ""}</span>
+                  <div className="t-main">
+                    <div className="t-text">{item}</div>
+                    {owner && <div className="t-foot"><Avatar kind={agentKey(owner)} name={owner} />{owner}</div>}
                   </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
-
-        <section>
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              marginBottom: "var(--spacing-2)",
-            }}
-          >
-            <SectionLabel text="限额" />
-            <Button label="调整" variant="ghost" size="sm" onClick={onAdjust} />
+                </div>
+              );
+            })}
+          </section>;
+        })}
+        <details className="limits">
+          <summary>运行限额</summary>
+          <div className="limit-action">
+            <Button label="调整限额" variant="ghost" size="sm" onClick={onAdjust} />
           </div>
 
           <div style={{ display: "grid", gap: "var(--spacing-2)" }}>
@@ -142,23 +80,9 @@ export default function BoardPanel({ board, usage, limits, onAdjust }: Props) {
               formatValueLabel={(v, max) => `${spent(v)} / ${budget(max)}`}
             />
           </div>
-        </section>
+        </details>
       </div>
-    </div>
-  );
-}
-
-function SectionLabel({ text }: { text: string }) {
-  return (
-    <span
-      style={{
-        fontSize: "var(--font-size-xs)",
-        letterSpacing: "0.02em",
-        color: "var(--color-text-secondary)",
-      }}
-    >
-      {text}
-    </span>
+    </>
   );
 }
 

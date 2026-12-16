@@ -1,10 +1,15 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Button } from "@astryxdesign/core/Button";
-import { IconChevronDown, IconTerminal } from "../ui/icons";
-import { AGENTS, type ChatMessage, type NativeSession, type ParallelTask } from "../types";
+import { IconChevronDown } from "../ui/icons";
+import { Avatar, agentKey } from "../ui/Avatar";
+import { AGENTS, type AgentKind, type Usage, type Limits, type ChatMessage, type NativeSession, type ParallelTask } from "../types";
 
 type Props = {
   messages: ChatMessage[];
+  controls: ReactNode;
+  usage?: Usage;
+  limits: Limits;
+  running: AgentKind[];
   resizeHandle: ReactNode;
   native?: NativeSession | null;
   nativeArchived?: boolean;
@@ -33,13 +38,13 @@ const TASK_STATE: Record<ParallelTask["state"], string> = {
   cancelled: "已取消",
 };
 
-export default function RunDock({ messages, resizeHandle, native, nativeArchived, parallelTasks, canRetryParallel, onRetryParallel, onNativeAction }: Props) {
+export default function RunDock({ usage, limits, running, controls, messages, resizeHandle, native, nativeArchived, parallelTasks, canRetryParallel, onRetryParallel, onNativeAction }: Props) {
   const [collapsed, setCollapsed] = useState<boolean>(readCollapsed);
   const review = parallelTasks?.find(t => t.delivery && !t.delivery.reviewed && t.delivery.conflicts.length > 0);
   const pendingReview = review?.id;
 
   useEffect(() => {
-    if (pendingReview && canRetryParallel) setCollapsed(false);
+    if (canRetryParallel) setCollapsed(false);
   }, [pendingReview, canRetryParallel]);
 
   useEffect(() => {
@@ -53,7 +58,7 @@ export default function RunDock({ messages, resizeHandle, native, nativeArchived
   const lines = useMemo(
     () =>
       messages
-        .filter((m) => m.kind === "agent" && m.meta)
+        .filter((m) => (m.kind === "agent" && m.meta) || m.error)
         .map((m) => {
           const time = new Date(m.ts).toLocaleTimeString("zh-CN", {
             hour: "2-digit",
@@ -61,52 +66,32 @@ export default function RunDock({ messages, resizeHandle, native, nativeArchived
             second: "2-digit",
             hour12: false,
           });
-          return { id: m.id, time, from: m.from, meta: m.meta ?? "", error: Boolean(m.error) };
+          return { id: m.id, time, text: m.text, kind: m.agent ?? agentKey(m.from), from: m.from, meta: m.meta ?? "", error: Boolean(m.error) };
         }),
     [messages],
   );
 
-  const last = lines[lines.length - 1];
-
+  const seconds = usage?.elapsedSec ?? 0;
+  function locateMessage(id: string) {
+    const item = document.querySelector<HTMLElement>(`[data-msg-id="${CSS.escape(id)}"]`);
+    if (!item) return;
+    item.scrollIntoView({ block: "center" });
+    if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      item.animate([{ opacity: .45 }, { opacity: 1 }], { duration: 500 });
+    }
+  }
   return (
-    <section id="ag-runlog" className="ag-rundock" data-collapsed={collapsed ? "true" : undefined}>
+    <div className="dock-space">
       {!collapsed && resizeHandle}
-      <div className="ag-rundock-bar">
-        <button
-          type="button"
-          className="ag-rundock-head"
-          onClick={() => setCollapsed((v) => !v)}
-          aria-expanded={!collapsed}
-        >
-          <IconTerminal size={13} />
-          <span style={{ fontSize: "var(--font-size-xs)" }}>运行记录</span>
-          <span
-            style={{
-              fontFamily: "var(--font-family-code)",
-              fontSize: "var(--font-size-xs)",
-              color: "var(--color-text-secondary)",
-            }}
-          >
-            {parallelTasks?.length ? `${parallelTasks.filter((task) => task.state === "succeeded").length}/${parallelTasks.length} 项完成` : lines.length > 0 ? `${lines.length} 次调用` : "暂无"}
-          </span>
-          <span
-            style={{
-              marginLeft: "auto",
-              display: "flex",
-              alignItems: "center",
-              gap: "var(--spacing-2)",
-              fontSize: "var(--font-size-xs)",
-              color: "var(--color-text-secondary)",
-              fontFamily: "var(--font-family-code)",
-            }}
-          >
-            {last ? `${last.from} · ${last.time}` : ""}
-            <IconChevronDown
-              size={13}
-              className={collapsed ? undefined : "ag-chevron-up"}
-            />
-          </span>
+      <section id="ag-runlog" className="dock" data-collapsed={collapsed || undefined}>
+      <div className="dock-bar">
+        <button className="dock-left" onClick={() => setCollapsed(!collapsed)} aria-expanded={!collapsed}>
+          <strong className="dock-title">运行记录</strong>
+          {usage && <span className="dock-usage">
+            轮次 <b>{usage.rounds}/{limits.max_rounds}</b> · 调用 <b>{usage.calls}/{limits.max_calls}</b> · 用时 <b>{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}</b>
+          </span>}
         </button>
+        {controls}
         {native && (
           <div className="ag-native-controls">
             <span role="status">
@@ -123,14 +108,17 @@ export default function RunDock({ messages, resizeHandle, native, nativeArchived
             )}
           </div>
         )}
+        <button className="icon-btn" aria-label={collapsed ? "展开运行记录" : "收起运行记录"} onClick={() => setCollapsed(!collapsed)}>
+          <IconChevronDown size={14} className={collapsed ? undefined : "ag-chevron-up"} />
+        </button>
       </div>
 
       {!collapsed && (
         <div className="ag-rundock-body">
           {parallelTasks?.map((task) => (
-            <div key={task.id} className="ag-parallel-task">
+            <div key={task.id} className={`ag-parallel-task run ${task.state}`}>
               <div className="ag-parallel-task-label">
-                <strong>{task.member}</strong> · {TASK_STATE[task.state]} · {task.task}
+                <Avatar kind={agentKey(task.member)} name={task.member} /> <strong>{task.member}</strong> · {TASK_STATE[task.state]} · {task.task}
               </div>
               {task.detail && <details><summary>查看详情</summary><div>{task.detail}</div></details>}
               {task.delivery && (
@@ -160,27 +148,30 @@ export default function RunDock({ messages, resizeHandle, native, nativeArchived
               </div>
             ) : <Button label="继续 Leader 汇总" variant="primary" size="sm" onClick={() => onRetryParallel("")} />
           )}
-          {lines.length === 0 && !parallelTasks?.length ? (
-            <span style={{ color: "var(--color-text-secondary)" }}>
-              还没有调用记录。发一句话让 Leader 跑一轮，这里会显示每次调用的耗时和退出码。
-            </span>
-          ) : (
-            lines.map((l) => (
-              <div key={l.id} style={{ display: "flex", gap: "var(--spacing-3)" }}>
-                <span style={{ color: "var(--color-text-secondary)" }}>{l.time}</span>
-                <span style={{ minWidth: 84 }}>{l.from}</span>
-                <span
-                  style={{
-                    color: l.error ? "var(--color-text-error)" : "var(--color-text-primary)",
-                  }}
-                >
-                  {l.meta}
-                </span>
+          {!lines.length && !parallelTasks?.length && !running.length && <span className="empty">发起任务后，这里会显示每次调用的耗时和结果。</span>}
+          <div className="runs">
+            {running.filter(kind => !parallelTasks?.some(t => t.state === "running" && agentKey(t.member) === kind)).map(kind => (
+              <div className="run running" key={kind}>
+                <div className="run-head"><Avatar kind={kind} /><strong className="run-name">{AGENTS[kind].name}</strong><span className="run-state running">运行中</span></div>
+                <div className="run-title">正在等待回复</div>
+                <div className="run-meta">第 {usage?.rounds} 轮</div>
               </div>
-            ))
-          )}
+            ))}
+            {lines.slice().reverse().map(l => (
+              <button type="button" className="run" key={l.id} title={l.meta + "\n" + l.text}
+                onClick={() => locateMessage(l.id)}>
+                <div className="run-head">
+                  <Avatar kind={l.kind} name={l.from} /><strong className="run-name">{l.from}</strong>
+                  <span className={`run-state ${l.error ? "error" : "done"}`}>{l.error ? "出错" : "完成"}</span>
+                </div>
+                <div className="run-title">{l.text}</div>
+                <div className="run-meta">{l.time}{l.meta && " · " + l.meta}</div>
+              </button>
+            ))}
+          </div>
         </div>
       )}
-    </section>
+      </section>
+    </div>
   );
 }
