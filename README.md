@@ -2,10 +2,9 @@
 
 # agent-group
 
-**把本机装好的 AI 命令行工具，编成一个真正会协作的群聊。**
+**多 Agent 协作工作台**
 
-Claude Code、Codex CLI、Antigravity、DeepSeek Harness 各自为战？
-给它们一个群聊 —— 一个当 Leader 派活，其余按 `@提及` 接单，共享任务板与工作目录。
+把本机已安装的 AI 命令行工具，编成一个真正会协作的团队。
 
 [![Tauri](https://img.shields.io/badge/Tauri-v2-24C8DB?logo=tauri&logoColor=white)](https://tauri.app)
 [![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev)
@@ -14,7 +13,7 @@ Claude Code、Codex CLI、Antigravity、DeepSeek Harness 各自为战？
 [![Windows](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D4?logo=windows&logoColor=white)](#)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 
-[![Download Windows installer](https://img.shields.io/badge/Download-Windows%20x64%20installer-2ea44f?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/fngeeeeeeeee/agent-group/releases/download/v0.1.1/agent-group_0.1.1_x64-setup.exe)
+[![下载 Windows 安装包](https://img.shields.io/badge/Download-Windows%20x64%20installer-2ea44f?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/fngeeeeeeeee/agent-group/releases/download/v0.1.1/agent-group_0.1.1_x64-setup.exe)
 [![Release](https://img.shields.io/badge/Release-v0.1.1%20preview-7c8cff?style=for-the-badge)](https://github.com/fngeeeeeeeee/agent-group/releases/tag/v0.1.1)
 
 <sub>[English](./README.en.md) · 简体中文</sub>
@@ -23,15 +22,17 @@ Claude Code、Codex CLI、Antigravity、DeepSeek Harness 各自为战？
 
 > [!WARNING]
 > `v0.1.1` 是**预发布版**。安装包**未签名**，Windows SmartScreen 会拦截一次（“更多信息 → 仍要运行”）。
-> 升级前请先备份 `%APPDATA%\agent-group` 与群工作目录。
+> 升级前请备份 `%APPDATA%\agent-group` 与群工作目录。
+
+![agent-group 工作台：左侧群聊、中间对话、右侧任务板、底部运行记录](docs/screenshots/workspace-dark.png)
 
 ---
 
 ## 目录
 
-- [这是什么](#这是什么)
+- [简介](#简介)
 - [界面](#界面)
-- [主要特性](#主要特性)
+- [核心能力](#核心能力)
 - [工作方式](#工作方式)
 - [下载与安装](#下载与安装)
 - [第一次使用](#第一次使用)
@@ -47,70 +48,64 @@ Claude Code、Codex CLI、Antigravity、DeepSeek Harness 各自为战？
 
 ---
 
-## 这是什么
+## 简介
 
-开发者本机往往同时装了好几个 AI 命令行工具。它们各自能干活，却彼此隔离：
-你看不到它们在做什么，也没法让它们分工。
+**agent-group 是一个面向 Windows 的开源桌面应用，为已经安装并登录的 AI 命令行工具提供一层协作编排。**
 
-`agent-group` 开一个群，把它们放进去：
+开发者本机往往同时装了好几个 AI 编程代理，它们各自能干活，却彼此隔离：你看不到它们在做什么，也没法让它们分工。agent-group 给它们开一个群 ——
 
-- 你发一句话任务；
-- 一个 Agent 担任 **Leader**，负责拆解任务、把子任务派给成员；
-- 成员以 `@` 交接，编排器据此决定下一位发言的 Agent；
-- 全程记录、任务板、原始日志都落在同一个工作目录里；
-- 轮次、调用次数、单次超时和总时长全部由 Rust 侧强制执行。
+- **一个 Leader** 把目标拆成任务，派发给合适的成员；
+- **成员** 在各自的回合里改文件、跑测试、回来汇报，用 `@提及` 交接；
+- 发言、任务板、原始日志与产出全部落在同一个工作目录；
+- 轮次、调用次数、单次超时和总时长，全部由 Rust 侧强制执行。
 
-**它不是** LLM 客户端，不是 API 聚合网关，也不替你登录、配 Key、选模型。
-它只做一件事：**把已经可用的 CLI 组织成一个团队。**
+它不重新实现模型，也不接管账号。它只调用你本机已有的 Claude Code、Codex CLI、Antigravity 与 DeepSeek Harness，把「一次问答」变成「一场有分工、有记录、可恢复的协作」。
+
+| 设计原则 | 体现 |
+|---|---|
+| **本地优先** | CLI、账号、工作区与数据库都在本机，应用本身不代理模型请求 |
+| **过程可见** | 对话、任务板、每次调用的原始输出都可查、可回看 |
+| **可中断、可恢复** | 暂停、终止、失败重试、SQLite 恢复点；重启不会自动调用模型 |
+| **克制** | 只读检测登录状态，不代登录、不改配置、不替用户选模型 |
 
 ---
 
 ## 界面
 
-```
-┌────────────────────────────────────────────────────────────────────────────┐
-│  Agent 群聊                                          ⚙ 设置    ▦ 任务板     │
-├───────────────┬────────────────────────────────────────┬───────────────────┤
-│  群聊          │  Claude · Leader                       │  任务板            │
-│               │  收到，我拆成两步：读代码、改构建。      │                   │
-│  ▸ 发布前检查   │                                        │  目标              │
-│    ● 文档整理   │  Codex                                 │  把构建脚本改成…   │
-│  ○ 单飞        │  @Antigravity 你负责校验产物。          │  ────              │
-│  ＋ 发起群聊   │                                        │  待办              │
-│               │  Antigravity                           │   · 校验产物       │
-│               │  @Claude 校验完成，退出码 0。           │  进行中            │
-│               │                                        │   · 改构建脚本     │
-│               │  ┌──────────────────────────────┐      │  已完成            │
-│               │  │ 说点什么…                     │      │   · 读代码         │
-│               │  └──────────────────────────────┘      │                   │
-├───────────────┴────────────────────────────────────────┴───────────────────┤
-│ 运行记录  ⏸ 暂停  ⏹ 终止        轮次 3/12 · 调用 5/40 · 用时 2:14          │
-└────────────────────────────────────────────────────────────────────────────┘
-```
+| 浅色主题 | 发起群聊 |
+|---|---|
+| ![浅色主题工作台](docs/screenshots/workspace-light.png) | ![发起群聊对话框](docs/screenshots/create-group.png) |
 
-三栏工作台：左侧群聊，中间对话，右侧任务板，底部运行记录。支持 Gothic / Neutral 两套主题、可拖动栏宽、窄窗口下任务板从右侧浮出。
+- **三栏工作台**：群聊 / 对话 / 任务板，底部运行记录；栏宽、运行记录高度与主题会被记住。
+- **任务板**按条目统计进度，底部可展开运行限额。
+- **运行记录**提供暂停、继续、终止与失败重试；并行批次可逐项核对；原生客户端接管、交还与冲突确认入口也在这里。点击历史调用卡片可定位对应消息。
+- 窗口宽度低于 960px 时，点顶部按钮以浮层方式打开任务板。
+- 点击群标题下方的路径可更换工作目录；点击头像组管理成员。
+- 尊重系统的「减少动效」设置。
+
+> 截图取自浏览器演示模式，与桌面端共用同一套渲染。
 
 ---
 
-## 主要特性
+## 核心能力
 
 | | 能力 | 说明 |
 |---|---|---|
 | 🗂 | **多群聊** | 每个群拥有独立工作目录、成员、会话与任务板 |
-| 👑 | **Leader 与成员** | 一个 Leader 拆解并派活，其余按 `@提及` 接单；Leader 也可被 `@` 回 |
-| ⚡ | **真实 CLI 调用** | 调用本机 `claude` / `codex` / `agy` / `dsh`，不是模拟对话 |
-| 🎯 | **`@` 路由** | 解析回复中的 `@目标` 决定下一位；未命中时按回退策略选择 |
+| 👑 | **Leader 与成员** | 一名 Leader 拆解并派活，其余按 `@提及` 接单；Leader 也可被 `@` 回 |
+| ⚡ | **真实 CLI 调用** | 直接调用本机 `claude` / `codex` / `agy` / `dsh`，不模拟对话 |
+| 🎯 | **`@` 路由** | 解析回复中的 `@目标` 决定下一位发言人，未命中时按回退策略选择 |
 | 🧵 | **并行派活** | 关闭原生接管后，Leader 用 `@并行` 同时派给多名成员；单项失败可单独重试 |
-| 🗃 | **文件隔离与合入** | Git 项目为每次尝试建独立 worktree，普通目录复制副本；汇总前检查冲突，无冲突的新增与修改自动合入 |
-| 📋 | **共享任务板** | `.group` 群目录下的 `任务板.md` 是共识载体，右栏随每轮实时刷新 |
+| 🗃 | **隔离与合入** | Git 项目为每次尝试创建独立 worktree，普通目录复制副本；汇总前检查冲突，无冲突的新增与修改自动合入 |
+| 📋 | **共享任务板** | 群目录下的 `任务板.md` 是共识载体，右栏随每轮实时刷新 |
 | 🛡 | **强制限额** | 轮次 / 调用次数 / 单次超时 / 总时长由 Rust 侧强制执行 |
 | 🔪 | **进程树管理** | 子进程挂在 Job Object 上，终止时回收整棵进程树 |
-| 💾 | **SQLite 存档** | 群、消息、任务、尝试、恢复点全部落库；重启后按项核对、手动恢复，不自动调用模型 |
-| 🔁 | **手动重试** | 失败项从同一轮同一位置继续，已消耗额度继续累计 |
-| 🖥 | **原生客户端接管** | 可选：在 Codex / Claude Code / Antigravity / DeepSeek Harness 官方客户端里查看、接管、交还同一次任务 |
-| 🔌 | **DeepSeek Harness 桌面派发** | 通过本机 Harness 插件提交并跟踪任务，支持审批、补充指令、停止与按回合交还 |
-| 🔍 | **CLI 发现与账号提示** | 自动查找 npm / 桌面版 / 卸载登记表位置，只读探测登录状态，不代登录 |
-| 🌐 | **浏览器演示** | 没装任何 CLI 也能在浏览器里看完整流程（前端内置演示引擎） |
+| 💾 | **SQLite 存档** | 群、设置、消息、任务、尝试、恢复点均已写入数据库；重启后按项核对、手动恢复 |
+| 🔁 | **手动重试** | 失败项从同一轮的失败位置继续，已消耗额度继续累计 |
+| 🖥 | **原生客户端接管** | 可选：在官方客户端中查看、接管、交还同一次任务；Codex 与 DeepSeek 已有实测 |
+| 🔌 | **DeepSeek Harness 桌面派发** | 通过本机 Harness 插件提交并跟踪任务，支持审批提示、补充指令、停止与按回合交还 |
+| 🔍 | **CLI 发现与账号提示** | 自动查找 npm / 桌面版 / 卸载登记表位置，只读探测登录状态 |
+| 🌐 | **浏览器演示** | 未安装任何 CLI 也能在浏览器中查看完整流程 |
 
 ---
 
@@ -138,14 +133,24 @@ sequenceDiagram
     Note over O: 每轮检查限额：轮次 / 调用 / 单次超时 / 总时长
 ```
 
+```mermaid
+flowchart LR
+    UI["React 工作台"] --> O["Rust 编排器"]
+    O --> C1["Claude Code"]
+    O --> C2["Codex CLI"]
+    O --> C3["Antigravity"]
+    O --> C4["DeepSeek Harness"]
+    O --> W[".group 工作区<br/>chat.md · 任务板 · runs"]
+    O --> DB[("SQLite 存档")]
+```
+
 **关键实现说明**：npm 安装的 CLI 在 Windows 上是 `.cmd` 包装脚本，因此统一经
 `cmd.exe /D /S /C` 加 `raw_arg` 启动；**长 prompt 一律经 stdin 传入，不拼接命令行**，
 避开转义与长度限制。
 
-**并行批次**的工作方式：每次尝试使用独立目录（Git 项目走 `git worktree add --detach`，
-普通文件夹复制副本）。全员结束后，编排器按 SHA-256 与 Git 状态判断是否能自动合入；
-遇到同路径冲突、删除或主目录已有改动时**暂停汇总**，等你在「运行记录」里人工核对后
-点「采用主目录现状并汇总」。
+**并行批次**：每次尝试使用独立目录（Git 项目走 `git worktree add --detach`，普通文件夹复制副本）。
+全员结束后，编排器按 SHA-256 与 Git 状态判断能否自动合入；遇到同路径冲突、删除或主目录已有改动时
+**暂停汇总**，等你在「运行记录」里人工核对后点「采用主目录现状并汇总」。
 
 ---
 
@@ -159,17 +164,18 @@ sequenceDiagram
 | SHA-256 | `6c49e1727b0f9d4dfaf0d1261e2fc36acc7fa31ffc2bee5635b909bddab15c7b` |
 | 平台 | Windows 10 / 11 x64 |
 | 签名 | 未签名（SmartScreen 会提示） |
-| 依赖 | WebView2（Win11 自带；Win10 可能需安装） |
+| 运行时 | WebView2（Windows 11 自带；Windows 10 可能需安装） |
 
 安装包只包含群聊应用本身，**不含任何人的模型账号**。使用安装包无需安装 Rust 或构建前端。
+旧版 `v0.1.0` 保留在 Releases 中，供回退使用。
 
 ### 至少准备一个本机 CLI（并已登录）
 
-- **Codex CLI** —— 安装后运行 `codex login`，选择 ChatGPT 登录。应用会检查 PATH、用户 npm 目录以及 Codex 桌面版的本地 bin 目录，并通过 `codex login status` 确认登录类型（不检查模型额度）。
+- **Codex CLI** —— 安装后运行 `codex login`，选择 ChatGPT。应用会检查 PATH、用户 npm 目录以及 Codex 桌面版的本地 bin 目录，并通过 `codex login status` 确认登录类型（不检查模型额度）。
 - **DeepSeek Harness** —— 安装并在桌面端登录。若自动探测找不到 `dsh`，可在 Harness 菜单里启用「管理 dsh 命令」，或手动选择 `<Harness 安装目录>\resources\runtime\cli\bin\dsh.cmd`（**不是**桌面程序本身）。普通群聊走本机账号路由，无需 API Key，也无需桌面插件。
 - **Claude Code / Antigravity** —— 已适配并能被探测；当前在 Windows x64 上实测最多的是 Codex 与 DeepSeek Harness。
 
-> 「验证账号」会**由你主动触发**：在临时目录向 DeepSeek 账号路由发一条固定消息，**会消耗额度**，Harness 可能保留该测试会话。启动与自动检测都不会调用模型。
+> 「验证账号」会**由你主动触发**：在临时目录向 DeepSeek 账号路由发送一条固定消息，**会消耗额度**，Harness 可能保留该测试会话。启动与自动检测都不会调用模型。
 
 > 原生客户端接管是可选功能，需要另行[配置 Harness 插件](scripts/deepseek-desktop-smoke.md)。检测到配置标记并不代表插件在线。
 
@@ -244,7 +250,7 @@ npm install
     └── legacy-owner                        旧版平铺文件的归属记录
 ```
 
-> 旧版直接放在 `.group/` 下的 `chat.md` / `任务板.md` 会被按归属规则继续读取：单群沿用原路径；多个群共用旧目录时，旧文件保留供人工核对，各群使用独立目录。
+> 旧版直接放在 `.group/` 下的 `chat.md` / `任务板.md` 会按归属规则继续读取：单群沿用原路径；多个群共用旧目录时，旧文件保留供人工核对，各群使用独立目录。
 
 Git 项目的并行工作树位于 `%USERPROFILE%\.codex\worktrees\<随机 ID>\<仓库名>`。
 成员副本与工作树目前会保留，请留意磁盘空间并手动清理。
@@ -275,7 +281,7 @@ SQLite 随应用提供。升级后旧 JSON 留在原处，后续改动写入数�
 | `per_call_timeout_secs` | 600 | 单次调用超时（10 分钟） |
 | `max_duration_secs` | 7200 | 单次会话总时长上限（2 小时） |
 
-限额可在设置中调整；失败重试与重新派发沿用已消耗的额度。
+限额可在任务板底部展开调整；失败重试与重新派发沿用已消耗的额度。
 
 ---
 
@@ -290,7 +296,10 @@ agent-group/
 │   ├── demo.ts / mock.ts      浏览器演示引擎与模拟数据
 │   ├── types.ts               Group / Config / ChatMessage / Limits 等类型
 │   ├── panels/                13 个面板：群列表 / 对话 / 任务板 / 运行记录 / 设置 …
-│   └── ui/                    Shell / ThemeRoot / ResizeHandle / contextMenu / clipboard
+│   ├── styles/                主题与界面样式（app.css · preview.css）
+│   └── ui/                    Shell / ThemeRoot / ResizeHandle / Avatar / contextMenu / clipboard
+│
+├── docs/screenshots/          README 截图
 │
 └── src-tauri/src/             后端（Rust）
     ├── orchestrator.rs        群聊主循环：调度、路由、限额、事件推送
@@ -331,7 +340,7 @@ cargo check
 cargo test                                     # Rust 测试
 ```
 
-截至 2026-12-16：Rust **94 项常规测试**通过（另有 2 项依赖本机环境的测试默认跳过，其中 `installed_windows_clients` 单独运行通过），Node **17 项**通过；前端与 Windows release 构建通过。真实模型与桌面交互验收仍需人工完成。
+截至 2026-12-16：Rust **94 项常规测试**通过（另有 2 项依赖本机环境的测试默认跳过，其中 `installed_windows_clients` 单独运行通过），Node **17 项**通过；前端与 Windows release 构建通过。界面另用无头 Edge 在 940 / 960 / 1180 / 1440 像素宽度检查过。真实模型与桌面交互验收仍需人工完成。
 
 > **改过任何 Rust 命令后必须重新执行 `build -- --no-bundle`**，否则运行的是旧 exe。
 > release profile 启用了 `panic = "abort"`、`strip` 与 `lto`：编译较慢，任何 panic 会让进程以
@@ -349,15 +358,17 @@ cargo test                                     # Rust 测试
 | SQLite 存档 | 事务保存、重启按项核对、手动恢复并行批次 | 已完成 |
 | 原生客户端接管 | 官方客户端查看 / 接管 / 交还同一任务 | 已接入；Codex、DeepSeek 有实测，Claude Code、Antigravity 待验收 |
 | DeepSeek 桌面派发 | Harness 插件提交、审批提示、补充指令、停止、按回合交还 | 后台流程已通过；真实侧栏界面验收待做 |
+| 界面重制 | 深浅主题、玻璃面板、头像、气泡、运行状态动效 | 已完成，随 v0.1.1 发布 |
 | Windows 分发 | CLI 自动发现、账号提示、空群首页引导、NSIS 安装包 | 已完成；v0.1.1 预发布版已发布 |
-| Phase 5 收尾 | 干净机器安装 / 升级 / 卸载验收、代码签名 | 待办 |
+| Phase 5 收尾 | 独立机器安装 / 升级 / 卸载验收、代码签名 | 待办 |
 | 后续增强 | 独立任务面板、错误分类、文件差异预览、聊天搜索、日志清理 | 待办 |
 
 ---
 
 ## 已知限制
 
-- **安装包未签名**，首次运行会被 SmartScreen 提示；兼容性验证集中在 Windows x64 的 Codex 与 DeepSeek Harness。
+- **安装包未签名**，首次运行会被 SmartScreen 提示；尚未在独立机器上执行安装、升级或卸载。
+- 兼容性验证集中在 Windows x64 的 Codex 与 DeepSeek Harness。
 - **暂停只在两次调用之间生效**。正在跑的调用要等它结束，或直接终止。
 - **原生客户端接管模式只支持串行派发**；并行模式需要关闭它。
 - **并行副本与 Git 工作树不会自动清理**，长期使用请留意磁盘空间。

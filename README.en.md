@@ -2,11 +2,9 @@
 
 # agent-group
 
-**Turn the AI command-line tools installed on your machine into a group chat that actually works together.**
+**A multi-agent collaboration workspace**
 
-Claude Code, Codex CLI, Antigravity, DeepSeek Harness — each one capable on its own.
-Give them a room: one acts as the Leader and delegates, the rest take work by `@mention`,
-sharing a task board and a working directory.
+Turn the AI command-line tools installed on your machine into a team that actually works together.
 
 [![Tauri](https://img.shields.io/badge/Tauri-v2-24C8DB?logo=tauri&logoColor=white)](https://tauri.app)
 [![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev)
@@ -27,13 +25,15 @@ sharing a task board and a working directory.
 > block it once (“More info → Run anyway”). Back up `%APPDATA%\agent-group` and your group
 > working directories before upgrading.
 
+![agent-group workspace: groups on the left, conversation in the middle, task board on the right, run log at the bottom](docs/screenshots/workspace-dark.png)
+
 ---
 
 ## Table of Contents
 
-- [What it is](#what-it-is)
+- [Overview](#overview)
 - [Interface](#interface)
-- [Features](#features)
+- [Capabilities](#capabilities)
 - [How it works](#how-it-works)
 - [Download and install](#download-and-install)
 - [First run](#first-run)
@@ -49,55 +49,55 @@ sharing a task board and a working directory.
 
 ---
 
-## What it is
+## Overview
 
-Developers usually have several AI command-line tools installed side by side. Each one can
-work on its own, but they are isolated: you cannot see what the others are doing, and you
-cannot make them divide the work.
+**agent-group is an open-source Windows desktop app that adds a collaboration layer on top of the AI command-line tools you already have installed and signed in.**
 
-`agent-group` opens a room and puts them in it:
+Developers usually keep several AI coding agents side by side. Each one is capable on its own,
+yet they are isolated: you cannot see what the others are doing, and you cannot make them
+divide the work. agent-group gives them a room:
 
-- You post one task;
-- one agent acts as the **Leader**, breaking the task down and delegating sub-tasks;
-- members hand off with `@mentions`, and the orchestrator decides who speaks next;
-- the transcript, the task board and the raw logs all live in one working directory;
-- rounds, call count, per-call timeout and total duration are enforced on the Rust side.
+- a **Leader** breaks the goal into tasks and delegates them to suitable members;
+- **members** edit files and run tests in their own turns, then report back with `@mentions`;
+- the conversation, task board, raw logs and artifacts all live in one working directory;
+- rounds, call count, per-call timeout and total duration are enforced in Rust.
 
-**It is not** an LLM client, not an API gateway, and it will not log you in, store your keys
-or pick models. It does exactly one thing: **organise CLIs that already work into a team.**
+It does not reimplement a model or take over your accounts. It simply drives the Claude Code,
+Codex CLI, Antigravity and DeepSeek Harness binaries already on your machine, turning a
+single question-answer into a collaboration with division of labour, a full record and
+recovery.
+
+| Principle | How it shows |
+|---|---|
+| **Local first** | CLIs, accounts, workspaces and the database stay on your machine; the app does not proxy model requests |
+| **Visible process** | Conversation, task board and the raw output of every call are inspectable and replayable |
+| **Interruptible, recoverable** | Pause, stop, retry, SQLite resume points; a restart never calls a model automatically |
+| **Restrained** | Read-only login detection — it never logs you in, edits configs or picks models |
 
 ---
 
 ## Interface
 
-```
-┌────────────────────────────────────────────────────────────────────────────┐
-│  Agent 群聊                                          ⚙ 设置    ▦ 任务板     │
-├───────────────┬────────────────────────────────────────┬───────────────────┤
-│  群聊          │  Claude · Leader                       │  任务板            │
-│               │  收到，我拆成两步：读代码、改构建。      │                   │
-│  ▸ 发布前检查   │                                        │  目标              │
-│    ● 文档整理   │  Codex                                 │  把构建脚本改成…   │
-│  ○ 单飞        │  @Antigravity 你负责校验产物。          │  ────              │
-│  ＋ 发起群聊   │                                        │  待办              │
-│               │  Antigravity                           │   · 校验产物       │
-│               │  @Claude 校验完成，退出码 0。           │  进行中            │
-│               │                                        │   · 改构建脚本     │
-│               │  ┌──────────────────────────────┐      │  已完成            │
-│               │  │ 说点什么…                     │      │   · 读代码         │
-│               │  └──────────────────────────────┘      │                   │
-├───────────────┴────────────────────────────────────────┴───────────────────┤
-│ 运行记录  ⏸ 暂停  ⏹ 终止        轮次 3/12 · 调用 5/40 · 用时 2:14          │
-└────────────────────────────────────────────────────────────────────────────┘
-```
+| Light theme | Start a group |
+|---|---|
+| ![Light theme workspace](docs/screenshots/workspace-light.png) | ![Start-a-group dialog](docs/screenshots/create-group.png) |
 
-A three-column workspace: groups on the left, conversation in the middle, task board on the
-right, run log at the bottom. Two themes (Gothic / Neutral), resizable columns, and an
-overlay task board on narrow windows.
+- **Three-column workspace**: groups / conversation / task board, with a run log at the bottom.
+  Column widths, run-log height and theme are remembered.
+- **Task board** tracks progress by task item; run limits can be expanded at the bottom.
+- **Run log** offers pause, resume, stop and retry; parallel batches can be reviewed item by
+  item; native client takeover, hand-back and conflict confirmation live here too. Clicking a
+  past call scrolls to its message.
+- Below a window width of 960 px, the top button opens the task board as an overlay.
+- Click the path under the group title to change the working directory; click the avatar
+  group to manage members.
+- Respects the system “reduce motion” setting.
+
+> Screenshots come from the browser demo mode, which shares the rendering with the desktop app.
 
 ---
 
-## Features
+## Capabilities
 
 | | Capability | Description |
 |---|---|---|
@@ -107,14 +107,14 @@ overlay task board on narrow windows.
 | 🎯 | **Mention routing** | Parses `@target` from each reply to pick the next speaker, with a fallback |
 | 🧵 | **Parallel dispatch** | With native takeover off, the Leader can use `@并行` to assign several members at once; a failed item can be retried alone |
 | 🗃 | **Isolation and merge** | Git projects get a detached worktree per attempt, other folders get a copy. Conflicts are reviewed before summarising; non-conflicting additions and edits merge automatically |
-| 📋 | **Shared task board** | `任务板.md` inside the group's `.group` directory is the shared state; the right panel refreshes after every round |
+| 📋 | **Shared task board** | `任务板.md` in the group directory is the shared state; the right panel refreshes after every round |
 | 🛡 | **Enforced limits** | Rounds, calls, per-call timeout and total duration are enforced in Rust |
 | 🔪 | **Process trees** | Child processes are attached to a Job Object; stopping reaps the entire tree |
-| 💾 | **SQLite persistence** | Groups, messages, tasks, attempts and resume points are stored transactionally; after a restart you review items and resume manually, never automatically |
+| 💾 | **SQLite persistence** | Groups, settings, messages, tasks, attempts and resume points are stored transactionally; after a restart you review items and resume manually |
 | 🔁 | **Manual retry** | A failed call resumes from the same position in the same round, with consumed quota still counted |
-| 🖥 | **Native client takeover** | Optional: inspect, take over and hand back the same task in the Codex / Claude Code / Antigravity / DeepSeek Harness clients |
-| 🔌 | **DeepSeek Harness desktop dispatch** | Submits and tracks tasks through a local Harness plugin, with approvals, extra instructions, stop and per-turn hand-back |
-| 🔍 | **CLI discovery and account hints** | Finds npm / desktop / uninstall-registry installs and reports login state read-only — it never logs in for you |
+| 🖥 | **Native client takeover** | Optional: inspect, take over and hand back the same task in vendor clients; tested with Codex and DeepSeek |
+| 🔌 | **DeepSeek Harness desktop dispatch** | Submits and tracks tasks through a local Harness plugin, with approval hints, extra instructions, stop and per-turn hand-back |
+| 🔍 | **CLI discovery and account hints** | Finds npm / desktop / uninstall-registry installs and reports login state read-only |
 | 🌐 | **Browser demo** | With no CLI installed, the browser demo still walks through the whole flow |
 
 ---
@@ -143,15 +143,26 @@ sequenceDiagram
     Note over O: Limits checked every round: rounds / calls / timeout / duration
 ```
 
+```mermaid
+flowchart LR
+    UI["React workbench"] --> O["Rust orchestrator"]
+    O --> C1["Claude Code"]
+    O --> C2["Codex CLI"]
+    O --> C3["Antigravity"]
+    O --> C4["DeepSeek Harness"]
+    O --> W[".group workspace<br/>chat.md · task board · runs"]
+    O --> DB[("SQLite archive")]
+```
+
 **Implementation note**: CLIs installed through npm are `.cmd` shims on Windows, so they are
 always launched through `cmd.exe /D /S /C` with `raw_arg`. **Long prompts go through stdin
 and are never interpolated into the command line**, avoiding escaping issues and length limits.
 
 **Parallel batches**: each attempt gets its own directory (a detached `git worktree` for Git
-projects, a copy for other folders). When everyone finishes, the orchestrator compares
-SHA-256 and Git state to decide what can merge automatically. On a path conflict, a deletion,
-or an existing uncommitted change in the main directory it **pauses the summary**; review in
-the run log, merge manually if needed, then click “采用主目录现状并汇总”.
+projects, a copy for other folders). When everyone finishes, the orchestrator compares SHA-256
+and Git state to decide what can merge automatically. On a path conflict, a deletion, or an
+existing uncommitted change in the main directory it **pauses the summary**; review in the run
+log, merge manually if needed, then click “采用主目录现状并汇总”.
 
 ---
 
@@ -168,7 +179,7 @@ the run log, merge manually if needed, then click “采用主目录现状并汇
 | Runtime | WebView2 (bundled on Windows 11; may need an install on Windows 10) |
 
 The installer contains only the app — **no model accounts**. No Rust toolchain or frontend
-build is needed to use it.
+build is needed to use it. The previous `v0.1.0` stays on the Releases page for rollback.
 
 ### Prepare at least one local CLI (logged in)
 
@@ -303,8 +314,8 @@ Defaults live in `DEFAULT_LIMITS` (`src/types.ts`) and are enforced by Rust:
 | `per_call_timeout_secs` | 600 | Per-call timeout (10 minutes) |
 | `max_duration_secs` | 7200 | Maximum session duration (2 hours) |
 
-Limits are adjustable in settings. Retries and re-dispatch count against the quota already
-consumed.
+Limits can be expanded and adjusted at the bottom of the task board. Retries and re-dispatch
+count against the quota already consumed.
 
 ---
 
@@ -319,7 +330,10 @@ agent-group/
 │   ├── demo.ts / mock.ts      Browser demo engine and fixtures
 │   ├── types.ts               Group / Config / ChatMessage / Limits types
 │   ├── panels/                13 panels: groups / transcript / task board / run log / settings …
-│   └── ui/                    Shell / ThemeRoot / ResizeHandle / contextMenu / clipboard
+│   ├── styles/                Theme and workspace styles (app.css · preview.css)
+│   └── ui/                    Shell / ThemeRoot / ResizeHandle / Avatar / contextMenu / clipboard
+│
+├── docs/screenshots/          README screenshots
 │
 └── src-tauri/src/             Backend (Rust)
     ├── orchestrator.rs        Main loop: scheduling, routing, limits, events
@@ -362,7 +376,8 @@ cargo test                                     # Rust tests
 
 As of 2026-12-16: **94 regular Rust tests** pass (two environment-dependent tests are skipped
 by default; `installed_windows_clients` passes when run separately), **17 Node tests** pass,
-and the frontend and Windows release builds succeed. Real model calls and desktop interaction
+and the frontend and Windows release builds succeed. The interface was also checked with
+headless Edge at 940 / 960 / 1180 / 1440 px widths. Real model calls and desktop interaction
 still need manual verification.
 
 > **Rebuild with `build -- --no-bundle` after any Rust command change**, otherwise you run a
@@ -382,6 +397,7 @@ still need manual verification.
 | SQLite persistence | Transactional saves, item review after restart, manual batch resume | Done |
 | Native client takeover | Inspect / take over / hand back the same task in vendor clients | Integrated; tested with Codex and DeepSeek, Claude Code and Antigravity pending |
 | DeepSeek desktop dispatch | Harness plugin submit, approval hints, extra instructions, stop, per-turn hand-back | Backend flow passes; real sidebar UI verification pending |
+| Interface redesign | Dark / light themes, glass panels, avatars, bubbles, running-state motion | Done, shipped in v0.1.1 |
 | Windows distribution | CLI discovery, account hints, empty-home onboarding, NSIS installer | Done; v0.1.1 pre-release published |
 | Phase 5 wrap-up | Clean-machine install / upgrade / uninstall verification, code signing | Pending |
 | Further enhancements | Standalone task panel, error taxonomy, file diff preview, chat search, log cleanup | Pending |
@@ -390,8 +406,9 @@ still need manual verification.
 
 ## Known limitations
 
-- **The installer is unsigned**; SmartScreen warns on first run. Compatibility testing is
-  concentrated on Codex and DeepSeek Harness on Windows x64.
+- **The installer is unsigned**; SmartScreen warns on first run. Install, upgrade and uninstall
+  have not yet been verified on an independent machine.
+- Compatibility testing is concentrated on Codex and DeepSeek Harness on Windows x64.
 - **Pause only takes effect between calls.** The in-flight call must finish or be terminated.
 - **Native client takeover supports serial dispatch only**; parallel mode requires it to be
   turned off.
