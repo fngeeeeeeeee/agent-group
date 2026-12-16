@@ -94,7 +94,7 @@ export default function SettingsDialog({ limits, bypass, nativeClients, onSave, 
 
             {IS_TAURI && <Switch
               label="原生客户端接管"
-              description="Codex、Claude Code 和 Antigravity 支持查看及接管。DeepSeek 通过本机 dsh 的账号路由执行。"
+              description="开启后，DeepSeek 由已打开的 Harness 桌面插件执行并返回结果。停止群聊只停止等待，需在 Harness 停止任务。关闭后使用本机 CLI。"
               value={native}
               onChange={setNative}
             />}

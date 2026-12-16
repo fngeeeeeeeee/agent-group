@@ -1,5 +1,16 @@
 # DeepSeek Harness desktop smoke test
 
+## Agent Group desktop dispatch
+
+On Windows, run these commands from the repository root. Enable only on a trusted local account. The plugin copies a snapshot of the bridge and dispatch scripts to the current user's local application data directory. It uses a loopback listener and per-launch credentials in `%LOCALAPPDATA%\agent-group\harness.json`. Keep this file private. Processes running as the same user can access it.
+
+1. Run `node scripts/deepseek-desktop-plugin.mjs enable` with an existing Harness desktop profile. After active tasks finish, quit Harness normally and reopen it once to load the plugin. Enable 原生客户端接管 in Agent Group. Keep Harness open during dispatch.
+2. Run `node --test scripts/deepseek-desktop-*.test.mjs` for offline tests. To spend one real account call through the group orchestrator, run `cargo test --offline --manifest-path src-tauri/Cargo.toml --lib deepseek_desktop_live_roundtrip -- --ignored --nocapture`. This creates a temporary workspace and a new desktop session. It does not check the visible sidebar.
+3. For UI acceptance, send a no-tools text task in a DeepSeek-only group. Check that the matching Agent Group session appears while running and the group receives one final answer. Check the group's run log for the request, session and turn. On disconnect inspect the original session before retrying.
+4. To roll back, turn off 原生客户端接管 for CLI dispatch. Run `node scripts/deepseek-desktop-plugin.mjs disable` and quit Harness normally when idle to unload the plugin. To update the snapshot, disable then enable before reopening. Disabling removes only the managed configuration block and leaves the copied scripts on disk.
+
+## Legacy standalone smoke command
+
 This opt-in desktop host plugin is not a replacement for the Agent Group CLI adapter. It opens no port, does not retrieve credentials, and does not change permissions or the default model.
 
 Load `deepseek-desktop-host.mjs` alongside `deepseek-desktop-dispatch.mjs` in a development Harness profile. The host must provide `commands`, `sessionController`, `agents`, and `llm`. Pass either a `workspaceId` for a registered scratch workspace or a scratch `cwd`, not both. Use a test account/profile with access to `deepseek-account/deepseek-flash` for the live call.

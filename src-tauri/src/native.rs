@@ -3,6 +3,7 @@ pub(crate) mod agy;
 pub(crate) mod bridge;
 pub(crate) mod claude;
 pub(crate) mod codex;
+pub(crate) mod dsh;
 
 use std::sync::Mutex;
 use std::time::Duration;

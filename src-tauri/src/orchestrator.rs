@@ -621,11 +621,19 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
         };
 
         let log = ws.new_run_log(&current);
-        // DeepSeek runs through the installed CLI. Desktop takeover is a separate integration.
-        let native_call = (job.native_clients && kind != AgentKind::Dsh) || recovered_claude.is_some();
+        let native_call = job.native_clients || recovered_claude.is_some();
         let mut submitted = false;
         let result = if let Some(reply) = recovered_reply.take() {
             Ok((reply, "原生客户端 · 重启后交还".into()))
+        } else if native_call && kind == AgentKind::Dsh {
+            if let Err(e) = std::fs::create_dir_all(ws.runs_dir()) {
+                fail(format!("无法创建运行日志目录：{e}"), calls, false);
+                return;
+            }
+            emit(&sink, GroupEvent::Agent { group_id: gid.clone(), agent: kind, state: "running" });
+            let started = Instant::now();
+            native::dsh::run(&req, &log, &handle.cancel, &mut submitted).await
+                .map(|text| (text, format!("{:.1}s · DeepSeek Harness 桌面端", started.elapsed().as_secs_f64())))
         } else {
             let adapter = match agent::resolve_adapter(kind, spec.cli_path.as_deref()) {
                 Ok(a) => a,
@@ -676,7 +684,7 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
                         &handle.cancel, announce, &mut submitted).await,
                     AgentKind::Agy => native::agy::run(&cmd.program, &req, &log, &handle.native, calls + 1,
                         &handle.cancel, announce, &mut submitted).await,
-                    AgentKind::Dsh => Err(anyhow::anyhow!("DeepSeek 的桌面接管尚未接入")),
+                    AgentKind::Dsh => unreachable!("desktop dispatch does not use a CLI adapter"),
                 }};
                 handle.native.clear();
                 sink.emit(GroupEvent::Native { group_id: gid.clone(), session: None, continuation: None });
@@ -712,7 +720,12 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
         );
 
         if handle.cancel.load(Ordering::Relaxed) {
-            say(&sink, &gid, "会话已终止，已经写进工作区的文件都保留着。", false);
+            let notice = if kind == AgentKind::Dsh && native_call && submitted {
+                "群聊已停止等待。请在 DeepSeek Harness 核对并按需停止原回合。"
+            } else {
+                "会话已终止，已经写进工作区的文件都保留着。"
+            };
+            say(&sink, &gid, notice, false);
             set_state(&sink, &gid, SessionState::Stopped);
             return;
         }
@@ -969,7 +982,7 @@ mod tests {
 
     #[cfg(windows)]
     #[tokio::test]
-    async fn deepseek_uses_the_local_cli_with_or_without_native_takeover() {
+    async fn deepseek_uses_the_local_cli_when_desktop_is_disabled() {
         let root = scratch("local-dsh");
         let program = root.join("dsh.cmd");
         std::fs::write(&program, concat!(
@@ -980,8 +993,8 @@ mod tests {
         member.cli_path = Some(program.to_string_lossy().into_owned());
         let mut job = job(vec![member]);
         job.workspace = root.to_string_lossy().into_owned();
-        for enabled in [false, true] {
-            job.native_clients = enabled;
+        {
+            job.native_clients = false;
             let sink = test_sink();
             run(sink.clone(), job.clone(), handle(false, false), None).await;
             let events = events_of(&sink);
@@ -989,6 +1002,44 @@ mod tests {
             assert_eq!(answers_of(&events), vec![("DeepSeek".into(), "@done DSH_LOCAL_OK".into())]);
             assert!(!events.iter().any(|event| matches!(event, GroupEvent::Native { .. })));
         }
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    #[ignore = "requires a running Harness desktop plugin and consumes one account call"]
+    async fn deepseek_desktop_live_roundtrip() {
+        let root = std::env::temp_dir().join(format!("ag-live-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        let mut job = job(vec![spec("DeepSeek", AgentKind::Dsh, true)]);
+        job.workspace = root.to_string_lossy().into_owned();
+        job.native_clients = true;
+        job.max_calls = 1;
+        job.task = "纯文字测试，禁止调用工具或操作文件。回复两行，第一行 @done，第二行 AG_LIVE_OK。".into();
+        let ws = Workspace::for_group(&root, &job.group_id).unwrap();
+        println!("Test workspace: {}", root.display());
+        let sink = test_sink();
+        run(sink.clone(), job, handle(false, false), None).await;
+        let events = events_of(&sink);
+        for event in &events {
+            if let GroupEvent::Message { text, error: true, .. } = event {
+                eprintln!("{text}");
+            }
+        }
+        assert_eq!(states_of(&events).last(), Some(&SessionState::Done));
+        let replies = answers_of(&events);
+        assert_eq!(replies.len(), 1);
+        assert_eq!(replies[0].0, "DeepSeek");
+        assert!(replies[0].1.contains("AG_LIVE_OK"), "{replies:?}");
+        let logs = std::fs::read_dir(ws.runs_dir()).unwrap().collect::<Vec<_>>();
+        assert_eq!(logs.len(), 1);
+        let log = std::fs::read_to_string(logs[0].as_ref().unwrap().path()).unwrap();
+        let rows: Vec<serde_json::Value> = log.lines().map(|s| serde_json::from_str(s).unwrap()).collect();
+        assert!(rows[0]["sessionId"].is_string() && rows[0]["requestId"].is_string());
+        assert_eq!(rows[1]["status"], "accepted");
+        let last = rows.last().unwrap();
+        assert_eq!(last["status"], "done");
+        assert!(last["turn"].is_u64());
+        println!("{log}{replies:?}");
     }
 
     #[test]
