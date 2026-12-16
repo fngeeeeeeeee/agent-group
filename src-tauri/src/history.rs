@@ -520,6 +520,7 @@ impl Recorder {
                         .map(|t| t.id.clone())
                         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
                     self.history.serial = Some(ParallelTask {
+                        delivery: None,
                         id,
                         member: from.label().into(),
                         task: self

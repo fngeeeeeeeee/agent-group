@@ -35,6 +35,12 @@ const TASK_STATE: Record<ParallelTask["state"], string> = {
 
 export default function RunDock({ messages, resizeHandle, native, nativeArchived, parallelTasks, canRetryParallel, onRetryParallel, onNativeAction }: Props) {
   const [collapsed, setCollapsed] = useState<boolean>(readCollapsed);
+  const review = parallelTasks?.find(t => t.delivery && !t.delivery.reviewed && t.delivery.conflicts.length > 0);
+  const pendingReview = review?.id;
+
+  useEffect(() => {
+    if (pendingReview && canRetryParallel) setCollapsed(false);
+  }, [pendingReview, canRetryParallel]);
 
   useEffect(() => {
     try {
@@ -127,13 +133,32 @@ export default function RunDock({ messages, resizeHandle, native, nativeArchived
                 <strong>{task.member}</strong> · {TASK_STATE[task.state]} · {task.task}
               </div>
               {task.detail && <details><summary>查看详情</summary><div>{task.detail}</div></details>}
+              {task.delivery && (
+                <div className="ag-delivery">
+                  <div>{task.delivery.git ? "Git 工作树" : "独立目录"} · {task.delivery.directory}</div>
+                  {task.delivery.applied.length > 0 && (
+                    <details><summary>已合入 {task.delivery.applied.length} 个文件</summary>{task.delivery.applied.join("\n")}</details>
+                  )}
+                  {task.delivery.conflicts.length > 0 && (
+                    <div className="ag-conflicts">
+                      {task.delivery.reviewed ? "已采用主目录版本" : "未自动合入"}{"\n"}
+                      {task.delivery.conflicts.join("\n")}
+                    </div>
+                  )}
+                </div>
+              )}
               {(task.state === "failed" || task.state === "unconfirmed") && canRetryParallel && (
                 <Button label={task.state === "unconfirmed" ? "已核对，重新执行" : `重试 ${task.member}`} variant="secondary" size="sm" onClick={() => onRetryParallel(task.id)} />
               )}
             </div>
           ))}
           {canRetryParallel && !!parallelTasks?.length && parallelTasks.every(task => task.state === "succeeded") && (
-            <Button label="继续 Leader 汇总" variant="primary" size="sm" onClick={() => onRetryParallel("")} />
+            review ? (
+              <div className="ag-parallel-task">
+                <span>请比较上方成员目录和主目录，手动合并要保留的内容。确认后将采用主目录当前版本。</span>
+                <Button label="采用主目录现状并汇总" variant="primary" size="sm" onClick={() => onRetryParallel(`review:${review.id}`)} />
+              </div>
+            ) : <Button label="继续 Leader 汇总" variant="primary" size="sm" onClick={() => onRetryParallel("")} />
           )}
           {lines.length === 0 && !parallelTasks?.length ? (
             <span style={{ color: "var(--color-text-secondary)" }}>

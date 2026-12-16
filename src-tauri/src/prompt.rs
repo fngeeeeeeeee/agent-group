@@ -47,16 +47,17 @@ pub fn leader_prompt(task: &str, incoming: &Incoming<'_>, call: u32, max_calls: 
 }
 
 pub fn parallel_leader_rules() -> &'static str {
-    "\n并行派活可用于彼此独立的只读调查或检查。\n\
+    "\n并行派活可用于相互独立的调查、开发或测试。每人使用独立目录。\n\
      需要同时派给至少两名不同成员时，第一行只写 @并行，随后输出 JSON 数组，例如：\n\
      [{\"member\":\"成员A\",\"task\":\"检查输入校验\"},{\"member\":\"成员B\",\"task\":\"检查现有测试覆盖\"}]\n\
      member 使用群成员的准确名称，task 写各自的具体工作。JSON 后不加说明。\n\
-     会修改文件或有先后依赖的任务继续用单人 @ 派发。"
+     为每位成员划分不同的交付文件。同一文件或有先后依赖的任务用单人 @ 派发。汇总时尊重用户的冲突处理决定，不再覆盖这些文件。"
 }
 
 pub fn parallel_member_prompt(task: &str, assignment: &str) -> String {
     format!("【群聊目标】{task}\n\n【你的任务】{assignment}\n\n\
-        仅做只读调查或检查。回复请直接给出结论、证据和限制。若需要改动文件，先在回复中说明建议。")
+        当前目录是独立副本。调查类任务只读。仅在要求修改时编辑本目录内分配给你的文件。不要切换到主目录、操作 Git、修改 .group 或写到目录外。\
+        只交付所需源文件，不要生成依赖和构建缓存。回复列出相对路径、验证结果及限制。")
 }
 
 /// 成员的每轮 prompt：做完自己那部分，回报 Leader。

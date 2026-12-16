@@ -18,6 +18,8 @@ pub enum ParallelState {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ParallelTask {
+    #[serde(default)]
+    pub(crate) delivery: Option<delivery::Delivery>,
     pub(crate) id: String,
     pub(crate) member: String,
     pub(crate) task: String,
@@ -100,6 +102,7 @@ pub(super) fn parse_plan<'a>(
         work.push(Work {
             member,
             task: ParallelTask {
+                delivery: None,
                 id: uuid::Uuid::new_v4().to_string(),
                 member: member.name.clone(),
                 task: item.task.trim().into(),
@@ -126,7 +129,7 @@ fn publish(sink: &Sink, group_id: &str, work: &[Work<'_>], calls: u32) {
 async fn run_member(
     job: &ChatStart,
     handle: &Handle,
-    ws: &Workspace,
+    cwd: PathBuf,
     member: &MemberSpec,
     assignment: &str,
     timeout: Duration,
@@ -135,7 +138,7 @@ async fn run_member(
     let req = AgentRequest {
         prompt: prompt::parallel_member_prompt(&job.task, assignment),
         system: None,
-        cwd: ws.root().into(),
+        cwd,
         model: member.model.clone(),
         timeout,
         bypass: false,
@@ -154,9 +157,19 @@ pub(super) fn restore<'a>(
     let summary = tasks
         .iter()
         .all(|t| t.state == ParallelState::Succeeded && t.reply.is_some());
+    let review = tasks
+        .iter()
+        .find(|t| {
+            t.delivery
+                .as_ref()
+                .is_some_and(|d| !d.reviewed && !d.conflicts.is_empty())
+        })
+        .map(|t| format!("review:{}", t.id));
+    let confirmed = summary && review.as_deref() == Some(selected);
     if tasks.is_empty()
-        || (selected.is_empty() && !summary)
-        || (!selected.is_empty()
+        || (selected.is_empty() && (!summary || review.is_some()))
+        || (!confirmed
+            && !selected.is_empty()
             && !tasks.iter().any(|t| {
                 t.id == selected
                     && matches!(t.state, ParallelState::Failed | ParallelState::Unconfirmed)
@@ -167,6 +180,9 @@ pub(super) fn restore<'a>(
     tasks
         .into_iter()
         .map(|mut task| {
+            if confirmed && let Some(d) = task.delivery.as_mut() {
+                d.reviewed = true;
+            }
             let member = job
                 .members
                 .iter()
@@ -179,6 +195,91 @@ pub(super) fn restore<'a>(
             Ok(Work { member, task })
         })
         .collect()
+}
+
+async fn collect_deliveries(
+    sink: &Sink,
+    job: &ChatStart,
+    handle: &Handle,
+    ws: &Workspace,
+    work: &mut [Work<'_>],
+    calls: u32,
+    elapsed: &impl Fn() -> Duration,
+) -> Option<()> {
+    let gid = &job.group_id;
+    if !sink.saved_latest() || handle.cancel.load(Ordering::Relaxed) {
+        say(
+            sink,
+            gid,
+            "交付记录尚未保存或任务已停止，未合入文件。",
+            true,
+        );
+        return None;
+    }
+    let root = ws.root().to_owned();
+    let items = work
+        .iter()
+        .filter_map(|item| item.task.delivery.clone())
+        .collect();
+    let merged = tokio::task::spawn_blocking(move || delivery::merge(&root, items)).await;
+    let mut results = match merged {
+        Ok(Ok(deliveries)) => deliveries.into_iter(),
+        error => {
+            say(
+                sink,
+                gid,
+                format!("合入文件失败，请检查成员目录：{error:?}"),
+                true,
+            );
+            return None;
+        }
+    };
+    for item in work.iter_mut().filter(|w| w.task.delivery.is_some()) {
+        item.task.delivery = results.next();
+    }
+    publish(sink, gid, work, calls);
+    let conflict = work
+        .iter()
+        .find(|w| w.task.delivery.as_ref().is_some_and(|d| !d.reviewed));
+    if let Some(item) = conflict {
+        let key = format!("review:{}", item.task.id);
+        if let Ok(mut choice) = handle.parallel_retry.lock() {
+            choice.allowed = vec![key.clone()];
+        }
+        say(
+            sink,
+            gid,
+            "有文件需你决定，冲突文件未覆盖。请在运行记录查看各成员目录，按需手动合并，然后确认采用主目录现状。",
+            false,
+        );
+        set_state(sink, gid, SessionState::WaitingDecision);
+        loop {
+            if handle.cancel.load(Ordering::Relaxed)
+                || elapsed() >= Duration::from_secs(job.max_duration_secs)
+            {
+                return None;
+            }
+            if handle
+                .parallel_retry
+                .lock()
+                .ok()
+                .and_then(|mut c| c.selected.take())
+                .as_deref()
+                == Some(&key)
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        for item in work.iter_mut() {
+            if let Some(d) = &mut item.task.delivery {
+                d.reviewed = true;
+            }
+        }
+        publish(sink, gid, work, calls);
+        set_state(sink, gid, SessionState::Running);
+    }
+    Some(())
 }
 
 pub(super) async fn run(
@@ -222,8 +323,6 @@ pub(super) async fn run(
         }
 
         let mut pending = FuturesUnordered::new();
-        let timeout =
-            Duration::from_secs(job.per_call_timeout_secs).min(duration.saturating_sub(elapsed()));
         for index in next.drain(..) {
             let item = &mut work[index];
             item.task.state = ParallelState::Running;
@@ -233,13 +332,50 @@ pub(super) async fn run(
             let log = ws.new_run_log(&member.name);
             item.task.attempt += 1;
             item.task.log = Some(log.display().to_string());
+            item.task.delivery = None;
+            let root = ws.root().to_owned();
+            let group = ws.group_dir();
+            let prepared =
+                match tokio::task::spawn_blocking(move || delivery::prepare(&root, &group)).await {
+                    Ok(Ok(p)) => p,
+                    failure => {
+                        item.task.state = ParallelState::Failed;
+                        item.task.detail = Some(match failure {
+                            Ok(Err(e)) => format!("准备独立目录失败：{e:#}"),
+                            Err(e) => e.to_string(),
+                            _ => unreachable!(),
+                        });
+                        continue;
+                    }
+                };
+            item.task.delivery = Some(prepared.delivery.clone());
             sink.emit(GroupEvent::Agent {
                 group_id: gid.clone(),
                 agent: member.cli,
                 state: "running",
             });
             pending.push(async move {
-                let result = run_member(job, handle, ws, member, &assignment, timeout, &log).await;
+                let result = async {
+                    let timeout = Duration::from_secs(job.per_call_timeout_secs)
+                        .min(duration.saturating_sub(elapsed()));
+                    anyhow::ensure!(
+                        !timeout.is_zero() && !handle.cancel.load(Ordering::Relaxed),
+                        "任务已超时或停止"
+                    );
+                    let (answer, meta) = run_member(
+                        job,
+                        handle,
+                        prepared.delivery.directory.clone(),
+                        member,
+                        &assignment,
+                        timeout,
+                        &log,
+                    )
+                    .await?;
+                    let delivery = tokio::task::spawn_blocking(move || prepared.finish()).await??;
+                    anyhow::Ok((answer, meta, delivery))
+                }
+                .await;
                 (index, log, result)
             });
             *calls += 1;
@@ -277,7 +413,11 @@ pub(super) async fn run(
                 item.task.state = ParallelState::Cancelled;
             } else {
                 match result {
-                    Ok((answer, meta)) => {
+                    Ok((answer, meta, delivery)) => {
+                        item.task.delivery = Some(delivery);
+                        // Persist the manifest before Message atomically records success.
+                        publish(sink, gid, &work, *calls);
+                        let item = &mut work[index];
                         item.task.state = ParallelState::Succeeded;
                         item.task.reply = Some(answer.clone());
                         if let Err(error) = ws.append_message(&item.member.name, &answer) {
@@ -313,13 +453,26 @@ pub(super) async fn run(
             return None;
         }
         if work.iter().all(|item| item.task.reply.is_some()) {
+            collect_deliveries(sink, job, handle, ws, &mut work, *calls, elapsed).await?;
             return Some(
                 work.iter()
                     .filter_map(|item| {
                         let reply = item.task.reply.as_deref()?;
+                        let report = item
+                            .task
+                            .delivery
+                            .as_ref()
+                            .map(|d| {
+                                format!(
+                                    "\n已合入：{}。人工处理（以主目录为准，请勿覆盖）：{}",
+                                    d.applied.join("、"),
+                                    d.conflicts.join("、")
+                                )
+                            })
+                            .unwrap_or_default();
                         Some(format!(
-                            "【{}】{}\n{}",
-                            item.task.member, item.task.task, reply
+                            "【{}】{}\n{}{}",
+                            item.task.member, item.task.task, reply, report
                         ))
                     })
                     .collect::<Vec<_>>()

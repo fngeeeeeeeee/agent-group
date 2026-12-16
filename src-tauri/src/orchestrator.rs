@@ -20,6 +20,7 @@ use crate::prompt;
 use crate::workspace::Workspace;
 
 mod parallel;
+mod delivery;
 pub use parallel::{ParallelTask,ParallelState};
 
 pub const EVENT_NAME: &str = "agent-group:event";
@@ -1213,6 +1214,7 @@ mod tests {
             chat.workspace = root.display().to_string();
             let mut recorder = Recorder::start("g1", &ws, &chat).unwrap();
             let tasks = ["Left", "Right"].into_iter().map(|name| ParallelTask {
+                delivery: None,
                 id: name.into(), member: name.into(), task: name.into(), state: ParallelState::Running,
                 attempt: 1, log: None, detail: None, reply: None, output_seq: None,
             }).collect();
@@ -1244,6 +1246,7 @@ mod tests {
     #[tokio::test]
     async fn parallel_tasks_overlap_and_only_failed_task_retries_before_summary() {
         let root = scratch("parallel");
+        std::fs::write(root.join("shared.txt"), "original").unwrap();
         let mut members = vec![
             spec("Leader", AgentKind::Claude, true),
             spec("Left", AgentKind::Codex, false),
@@ -1263,16 +1266,16 @@ mod tests {
                 r#"echo {"result":"@done Summary","is_error":false}"#, "\r\n",
             )),
             ("left.cmd", concat!(
-                "@echo off\r\necho left>>left-runs.txt\r\ntype nul >left.started\r\n",
-                "powershell.exe -NoProfile -NonInteractive -Command \"[IO.StreamReader]::new([Console]::OpenStandardInput(), [Text.Encoding]::UTF8).ReadToEnd() | Set-Content -Encoding UTF8 left-input.txt; for ($i=0; $i -lt 50; $i++) { if (Test-Path right.started) { exit 0 }; Start-Sleep -Milliseconds 100 }; exit 4\"\r\n",
+                "@echo off\r\necho left>shared.txt\r\necho left>>\"%~dp0left-runs.txt\"\r\ntype nul >\"%~dp0left.started\"\r\n",
+                "powershell.exe -NoProfile -NonInteractive -Command \"[IO.StreamReader]::new([Console]::OpenStandardInput(), [Text.Encoding]::UTF8).ReadToEnd() | Set-Content -Encoding UTF8 left-input.txt; for ($i=0; $i -lt 50; $i++) { if (Test-Path -LiteralPath '%~dp0right.started') { exit 0 }; Start-Sleep -Milliseconds 100 }; exit 4\"\r\n",
                 "if errorlevel 1 exit /b 4\r\n",
                 r#"echo {"type":"item.completed","item":{"type":"agent_message","text":"left-result"}}"#, "\r\n",
             )),
             ("right.cmd", concat!(
-                "@echo off\r\necho right>>right-runs.txt\r\nif exist right.started goto success\r\n",
-                "type nul >right.started\r\n",
-                "powershell.exe -NoProfile -NonInteractive -Command \"[IO.StreamReader]::new([Console]::OpenStandardInput(), [Text.Encoding]::UTF8).ReadToEnd() | Set-Content -Encoding UTF8 right-input.txt; for ($i=0; $i -lt 50; $i++) { if (Test-Path left.started) { exit 0 }; Start-Sleep -Milliseconds 100 }; exit 4\"\r\n",
-                "if errorlevel 1 exit /b 4\r\nexit /b 7\r\n:success\r\n",
+                "@echo off\r\necho right>>\"%~dp0right-runs.txt\"\r\nif exist \"%~dp0right.started\" goto success\r\n",
+                "type nul >\"%~dp0right.started\"\r\n",
+                "powershell.exe -NoProfile -NonInteractive -Command \"[IO.StreamReader]::new([Console]::OpenStandardInput(), [Text.Encoding]::UTF8).ReadToEnd() | Set-Content -Encoding UTF8 '%~dp0right-input.txt'; for ($i=0; $i -lt 50; $i++) { if (Test-Path -LiteralPath '%~dp0left.started') { exit 0 }; Start-Sleep -Milliseconds 100 }; exit 4\"\r\n",
+                "if errorlevel 1 exit /b 4\r\necho failed>failed-only.txt\r\nexit /b 7\r\n:success\r\necho right>shared.txt\r\necho ok>delivered.txt\r\n",
                 r#"echo {"type":"final","text":"right-result"}"#, "\r\n",
             )),
         ];
@@ -1301,6 +1304,27 @@ mod tests {
             assert!(std::fs::read_to_string(root.join("left-runs.txt")).unwrap().contains("left"));
             assert!(sessions.retry_parallel(&job.group_id, &id).is_ok());
             assert!(sessions.retry_parallel(&job.group_id, &id).is_err());
+            let review = tokio::time::timeout(Duration::from_secs(6), async {
+                loop {
+                    if let Some(key) = handle.parallel_retry.lock().unwrap().allowed_for_test() {
+                        break key;
+                    }
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            }).await.expect("conflict must wait for a decision");
+            assert!(review.starts_with("review:"));
+            assert!(!root.join("summary-input.txt").exists());
+            assert!(root.join("delivered.txt").exists());
+            assert_eq!(std::fs::read_to_string(root.join("shared.txt")).unwrap(), "original");
+            let saved = events_of(&sink).iter().rev().find_map(|event| match event {
+                GroupEvent::Parallel { tasks, .. } => Some(serde_json::to_string(tasks).unwrap()),
+                _ => None,
+            }).unwrap();
+            assert!(parallel::restore(&job, serde_json::from_str(&saved).unwrap(), "").is_err());
+            assert!(parallel::restore(&job, serde_json::from_str(&saved).unwrap(), &review).is_ok());
+            std::fs::write(root.join("shared.txt"), "manual").unwrap();
+            sessions.retry_parallel(&job.group_id, &review).unwrap();
+            assert!(sessions.retry_parallel(&job.group_id, &review).is_err());
         };
         tokio::join!(run(sink.clone(), job.clone(), handle.clone(), None), click_retry);
 
@@ -1308,6 +1332,9 @@ mod tests {
         for (file, attempts) in [("left-runs.txt", 1), ("right-runs.txt", 2), ("leader-runs.txt", 1)] {
             assert_eq!(std::fs::read_to_string(root.join(file)).unwrap().lines().count(), attempts, "{file}");
         }
+        assert_eq!(std::fs::read_to_string(root.join("shared.txt")).unwrap(), "manual");
+        assert!(!root.join("failed-only.txt").exists());
+        assert!(root.join("delivered.txt").is_file());
         let left = std::fs::read_to_string(root.join("left-input.txt")).unwrap();
         let right = std::fs::read_to_string(root.join("right-input.txt")).unwrap();
         assert!(left.contains("review-a") && !left.contains("review-b"));

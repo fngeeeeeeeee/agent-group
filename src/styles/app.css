@@ -942,8 +942,14 @@ button.ag-agent-main:disabled {
   white-space: pre-wrap;
 }
 
-.ag-parallel-task details {
+.ag-parallel-task > details, .ag-conflicts {
   color: var(--color-text-error);
+}
+
+.ag-delivery {
+  min-width: 0;
+  color: var(--color-text-secondary);
+  user-select: text;
 }
 
 .ag-rundock-body {
