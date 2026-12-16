@@ -1,4 +1,16 @@
 # Logs
+.group/
+.env
+.env.*
+!.env.example
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
+auth.json
+harness.json
+.codex/
+.dsh/
 logs
 *.log
 npm-debug.log*

@@ -96,6 +96,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::detect_clis,
+            commands::verify_dsh_account,
             commands::check_cli_path,
             commands::load_config,
             commands::save_config,

@@ -479,7 +479,7 @@ pub fn which(exe: &str) -> Option<PathBuf> {
 
 /// 探测本机 CLI 的 `--version`。仅在命令正常退出后报告版本探测成功。
 pub async fn version_of(program: &Path) -> Result<Option<String>> {
-    let out = version_output(program).await?;
+    let out = probe_output(program, &["--version"]).await?;
     if !out.status.success() {
         return Err(anyhow!("CLI 无法完成 --version（退出状态：{}）", out.status));
     }
@@ -494,10 +494,10 @@ pub async fn check_cli_version(program: &Path) -> Result<()> {
     version_of(program).await.map(|_| ())
 }
 
-async fn version_output(program: &Path) -> Result<std::process::Output> {
+pub(crate) async fn probe_output(program: &Path, args: &[&str]) -> Result<std::process::Output> {
     let spec = CommandSpec {
         program: program.to_path_buf(),
-        args: vec!["--version".into()],
+        args: args.iter().map(OsString::from).collect(),
         cwd: std::env::current_dir()?,
         stdin_data: None,
     };
@@ -507,7 +507,7 @@ async fn version_output(program: &Path) -> Result<std::process::Output> {
         .context("无法启动 CLI")?;
     Ok(tokio::time::timeout(Duration::from_secs(30), child.wait_with_output())
         .await
-        .context("CLI --version 超时")??)
+        .context("CLI 检测超时")??)
 }
 
 fn ext_lower(p: &Path) -> String {

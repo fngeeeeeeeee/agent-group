@@ -144,10 +144,12 @@ stdin and never interpolated into the command line**, avoiding escaping bugs and
 | WebView2 Runtime | Any | Bundled with Windows 11; may need a separate install on Windows 10 |
 | AI CLI | — | At least one, **already authenticated** |
 
-> This project does not install or authenticate any CLI on your behalf. Please follow each
-> vendor's official documentation first. The application only performs read-only detection
-> (`where.exe` plus `--version`); it never runs `login` and never writes to credential
-> directories.
+The Windows installer ships only the group chat app. Node.js and Rust are build dependencies.
+Install [Codex CLI](https://github.com/openai/codex) and sign in with ChatGPT, or sign in to
+[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness). The first-run screen checks
+CLI versions and Codex login status. If detection fails, select `codex.exe`, `codex.cmd` or
+`resources/runtime/cli/bin/dsh.cmd` manually. DeepSeek account verification sends one test
+message only when requested and consumes quota. Desktop integration is optional.
 
 ---
 
@@ -166,9 +168,8 @@ npm install
 # Output: src-tauri\target\release\agent-group.exe
 ```
 
-**Always build through `scripts\tauri.cmd`.** The script fixes `RUSTUP_HOME` and `CARGO_HOME`
-before invoking `npm run tauri`. If Rust is installed on a non-default drive, running
-`npm run tauri dev` directly will fail to locate the toolchain.
+Run `.\scripts\tauri.cmd build -- --bundles nsis` to generate the installer in
+`src-tauri/target/release/bundle/nsis`. The wrapper respects the current Rust environment.
 
 ---
 
@@ -295,14 +296,14 @@ cargo test           # 65 unit tests
 | Phase 4 | Session recovery, retry on failure | Done |
 | Layout and bubbles | Resizable columns, per-sender chat bubbles | Design settled, not implemented |
 | Native client takeover | Inspect and take over the same task in vendor clients | Design settled, implementation paused |
-| Phase 5 | NSIS packaging and first-run onboarding | Not started |
+| Phase 5 | NSIS packaging and first-run onboarding | Pending clean-machine validation |
 
 ---
 
 ## Known Limitations
 
 - **Pause only takes effect between calls.** The in-flight call must finish or be terminated.
-- **No installer yet.** `build -- --no-bundle` produces an executable only; NSIS packaging is Phase 5.
+- Compatibility testing focuses on Codex and DeepSeek Harness on Windows x64.
 - **Redirected `%APPDATA%`**: if the directory lives on a synced drive, `rename` returns `EXDEV`;
   the app falls back to a direct overwrite and reports the failure once.
 - **Legacy `.group/chat.md` only replays messages**, not session state. The task board is unaffected

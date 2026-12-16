@@ -10,6 +10,7 @@ export const AGENTS: Record<AgentKind, { name: string; cli: string; color: strin
 };
 
 export type CliStatus = {
+  account?: string | null;
   kind: AgentKind;
   label: string;
   program: string | null;

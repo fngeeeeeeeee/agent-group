@@ -6,7 +6,7 @@ export const MOCK_CLIS: CliStatus[] = [
   {
     kind: "claude",
     label: "Claude Code",
-    program: "C:\\Users\\24801\\AppData\\Roaming\\npm\\claude.cmd",
+    program: "%APPDATA%\\npm\\claude.cmd",
     version: "2.1.218",
     ok: true,
     detail: "2.1.218",
@@ -14,7 +14,7 @@ export const MOCK_CLIS: CliStatus[] = [
   {
     kind: "codex",
     label: "Codex CLI",
-    program: "C:\\Users\\24801\\AppData\\Roaming\\npm\\codex.cmd",
+    program: "%APPDATA%\\npm\\codex.cmd",
     version: "codex-cli 0.145.0",
     ok: true,
     detail: "0.145.0",
@@ -22,7 +22,7 @@ export const MOCK_CLIS: CliStatus[] = [
   {
     kind: "agy",
     label: "Antigravity CLI",
-    program: "C:\\Users\\24801\\AppData\\Local\\antigravity\\agy.exe",
+    program: "%LOCALAPPDATA%\\antigravity\\agy.exe",
     version: "agy 0.4.2",
     ok: true,
     detail: "0.4.2",

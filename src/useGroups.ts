@@ -217,9 +217,9 @@ export function useGroups() {
       const list = await api.detectClis();
       setClis(list);
       const usable = list.filter((c) => c.ok);
-      const text = `检测完成：${usable.length} 个可用（${
+      const text = `自动检测完成：${usable.length} 个 CLI 通过版本检查（${
         usable.map((c) => AGENTS[c.kind].name).join("、") || "无"
-      }）。点左上角 ＋ 发起群聊，勾选要进群的成员。`;
+      }）。账号状态和手动路径请在成员面板核对。`;
       const target = activeIdRef.current;
       if (target) say(target, text);
     } catch (e) {

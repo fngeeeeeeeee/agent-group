@@ -135,7 +135,8 @@ export default function App() {
               </div>
             </>
           ) : (
-            <NoGroups onCreate={() => setCreating(true)} error={g.bootError} />
+              <NoGroups onCreate={() => setCreating(true)} error={g.bootError}
+                clis={g.clis} detecting={g.detecting} onDetect={() => void g.detect()} />
           )
         }
         right={

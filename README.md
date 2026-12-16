@@ -133,6 +133,19 @@ sequenceDiagram
 
 ## 环境要求
 
+### Windows 用户快速开始
+
+下载发布页提供的 `*-setup.exe` 后直接安装。如果没有附件，请按下节从源码构建。安装包只包含群聊应用，不含任何人的模型账号。使用安装包无需自行安装 Rust 或构建前端。至少准备下列一种本机工具。
+
+- [Codex CLI](https://github.com/openai/codex) 安装后运行 `codex login`，选择 ChatGPT。应用会检查 PATH、用户 npm 目录和 Codex 桌面版的本地 bin 目录。通过 `codex login status` 确认登录类型，不检查具体模型额度。
+- [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 安装后在桌面端登录。找不到 dsh 时，在 Harness 菜单中启用「管理 dsh 命令」，或手动选安装目录中的 `resources\runtime\cli\bin\dsh.cmd`。不要选择桌面程序本身。普通群聊走本机账号，无需 API Key 或桌面插件。
+
+首次打开查看检测结果，点击「发起群聊」，选择成员和工作目录。DeepSeek 的「验证账号」会在临时目录发一条固定测试消息，消耗账号额度，Harness 可能保留测试会话。自动检测不会发送任务。看不到「验证账号」时先检查 CLI 路径。原生接管是可选功能，需另行[配置插件](scripts/deepseek-desktop-smoke.md)，检测到配置不能证明插件在线。
+
+选择 Git 仓库并使用并行任务时需安装 Git 且仓库已有提交。只有 Codex 和 DeepSeek 各一名时，一名是 Leader，另一名按顺序接单。并行派活需要 Leader 之外至少两名成员。
+
+### 从源码构建
+
 | 依赖 | 版本 | 说明 |
 |---|---|---|
 | Windows | 10 / 11 | 依赖 Job Object 与 WebView2 |
@@ -141,9 +154,7 @@ sequenceDiagram
 | WebView2 Runtime | 任意 | Windows 11 自带；Windows 10 可能需要单独安装 |
 | AI CLI | — | 至少安装一个，**并已完成登录** |
 
-> 本项目不代装、不代登录任何 CLI。请先按各家官方文档完成安装与登录。
-> 应用仅通过只读手段探测（`where.exe` 与 `--version`），不会执行 `login`，
-> 也不会写入任何凭据目录。
+> Windows 编译还需安装 Visual Studio C++ 构建工具。Rust 版本请使用最新稳定版。
 
 ---
 
@@ -162,9 +173,7 @@ npm install
 # 产物：src-tauri\target\release\agent-group.exe
 ```
 
-**必须通过 `scripts\tauri.cmd` 构建。** 该脚本会先修正 `RUSTUP_HOME` 与 `CARGO_HOME`
-再调用 `npm run tauri`；若 Rust 安装在非默认盘，直接执行 `npm run tauri dev`
-将无法定位工具链。
+运行 `.\scripts\tauri.cmd build -- --bundles nsis` 生成安装包，位置为 `src-tauri\target\release\bundle\nsis\`。脚本沿用当前用户的 Rust 环境。首次打包需要联网下载 NSIS 依赖。
 
 ---
 
@@ -294,14 +303,14 @@ cargo test           # 65 项单元测试
 | Phase 4 | 会话恢复、失败重试 | 已完成 |
 | 前端布局与气泡 | 可拖动栏宽、按发送者区分的聊天气泡 | 方案已确定，待实现 |
 | 原生客户端接管 | 在官方客户端中查看与接管同一次任务 | 方案已确定，实现暂停 |
-| Phase 5 | NSIS 打包与首次启动引导 | 未开始 |
+| Phase 5 | NSIS 打包与首次启动引导 | 进行中，待独立机器验收 |
 
 ---
 
 ## 已知限制
 
 - **暂停仅在两次调用之间生效。** 正在执行的调用需等待其结束，或直接终止。
-- **尚无安装包。** `build -- --no-bundle` 仅生成可执行文件，NSIS 打包安排在 Phase 5。
+- 当前兼容性验证集中在 Windows x64 的 Codex 和 DeepSeek Harness，其他安装环境仍需实测。
 - **`%APPDATA%` 被重定向至同步盘时**，`rename` 覆盖会返回 `EXDEV`；已回退为直接覆写并提示一次。
 - **旧版 `.group/chat.md` 仅能回读对话**，无法还原会话状态；任务板不受影响，始终从文件实时读取。
 - **中文与空格路径存在乱码风险。** `cmd.exe` 按控制台代码页解释参数，子进程接收到的路径可能变形，建议优先使用 ASCII 路径。

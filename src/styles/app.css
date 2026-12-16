@@ -612,6 +612,7 @@ button.ag-agent-main:disabled {
 
 /* 一个群都没有时的空态 */
 .ag-empty {
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -620,8 +621,27 @@ button.ag-agent-main:disabled {
   width: 100%;
   max-width: 520px;
   margin: 0 auto;
-  padding: 12vh var(--spacing-5) var(--spacing-5);
+  padding: 5vh var(--spacing-5) var(--spacing-5);
 }
+
+.ag-account, .ag-setup {
+  grid-column: 2 / -1;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.ag-setup {
+  display: grid;
+  justify-items: start;
+  gap: var(--spacing-3);
+  width: 100%;
+  user-select: text;
+}
+
+.ag-setup strong { color: var(--color-text-primary); }
+.ag-setup summary { cursor: pointer; }
 
 .ag-empty-title {
   margin: 0;

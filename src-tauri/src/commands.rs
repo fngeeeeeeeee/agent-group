@@ -23,6 +23,7 @@ pub struct CliStatus {
     pub version: Option<String>,
     pub ok: bool,
     pub detail: String,
+    pub account: Option<String>,
 }
 
 const ALL_KINDS: [AgentKind; 4] = [AgentKind::Claude, AgentKind::Codex, AgentKind::Agy, AgentKind::Dsh];
@@ -44,7 +45,12 @@ pub async fn detect_clis() -> Vec<CliStatus> {
             },
         };
 
+        let account = match &program {
+            Some(path) if ok => agent::readiness::describe(kind, path).await,
+            _ => None,
+        };
         out.push(CliStatus {
+            account,
             kind,
             label: kind.label().to_string(),
             program: program.map(|p| p.display().to_string()),
@@ -58,14 +64,26 @@ pub async fn detect_clis() -> Vec<CliStatus> {
 }
 
 #[tauri::command]
-pub async fn check_cli_path(path: String) -> Result<(), String> {
+pub async fn verify_dsh_account(path: Option<String>) -> Result<(), String> {
+    if let Some(s) = &path && !PathBuf::from(s).is_absolute() {
+        return Err("请选择完整的 dsh 路径".into());
+    }
+    agent::readiness::verify_dsh(path.as_deref()).await
+}
+
+#[tauri::command]
+pub async fn check_cli_path(path: String, kind: Option<AgentKind>) -> Result<Option<String>, String> {
     let path = PathBuf::from(path);
     if !path.is_absolute() || !path.is_file() {
         return Err("请选择一个存在的 CLI 可执行文件".into());
     }
     process::check_cli_version(&path)
         .await
-        .map_err(|e| format!("{e:#}"))
+        .map_err(|e| format!("{e:#}"))?;
+    match kind {
+        Some(kind) => Ok(agent::readiness::describe(kind, &path).await),
+        None => Ok(None),
+    }
 }
 
 #[tauri::command]

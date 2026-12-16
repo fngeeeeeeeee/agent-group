@@ -7,7 +7,7 @@ SIZE=285342472
 SHA512="de9b1eb9e7d32996152a3432ad3a6eadce4ca29ee60356e002a6d16849ffc15976bc8b3455d2289b2b661ec31c35e7ad7efb8cd58ecd495df73499493cdd0b39"
 N=24
 
-OUT="C:/Users/24801/AppData/Local/antigravity/staging"
+OUT="${LOCALAPPDATA:?Missing LOCALAPPDATA}/antigravity/staging"
 PARTS="$OUT/parts"
 rm -rf "$PARTS"
 mkdir -p "$PARTS"

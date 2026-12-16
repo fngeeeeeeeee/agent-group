@@ -26,15 +26,19 @@ export async function pickWorkspace(): Promise<string | null> {
   return typeof picked === "string" ? picked : null;
 }
 
-export async function pickCliPath(currentPath?: string | null): Promise<string | null> {
+export function verifyDshAccount(path?: string | null): Promise<void> {
+  return invoke("verify_dsh_account", { path: path ?? null });
+}
+
+export async function pickCliPath(kind: AgentKind, currentPath?: string | null) {
   const picked = await open({
     title: "选择 CLI 可执行文件",
     defaultPath: currentPath ?? undefined,
     filters: [{ name: "CLI 可执行文件", extensions: ["exe", "cmd", "bat", "com"] }],
   });
   if (typeof picked !== "string") return null;
-  await invoke("check_cli_path", { path: picked });
-  return picked;
+  const account = await invoke<string | null>("check_cli_path", { path: picked, kind });
+  return { path: picked, account };
 }
 
 export function loadConfig(): Promise<Config> {

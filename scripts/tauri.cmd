@@ -1,6 +1,7 @@
 @echo off
-REM Rust lives on D:, but this process tree still carries the old RUSTUP_HOME.
-set "RUSTUP_HOME=D:\rust\rustup"
-set "CARGO_HOME=D:\rust\cargo"
-set "PATH=D:\rust\cargo\bin;%PATH%"
-call npm run tauri %*
+setlocal
+cd /d "%~dp0.."
+if defined CARGO_HOME set "PATH=%CARGO_HOME%\bin;%PATH%"
+where cargo.exe >nul 2>&1 || set "PATH=%PATH%;%USERPROFILE%\.cargo\bin"
+call npm.cmd run tauri %*
+exit /b %errorlevel%

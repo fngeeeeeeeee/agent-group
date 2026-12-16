@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { pickCliPath } from "../api";
+import { IS_TAURI, pickCliPath, verifyDshAccount } from "../api";
 import { AGENTS, KINDS } from "../types";
 import type { AgentKind, AgentRuntime, CliStatus, MemberState } from "../types";
 
@@ -36,6 +36,22 @@ export default function AgentRow({
   const meta = AGENTS[kind];
   const [picking, setPicking] = useState(false);
   const [pathError, setPathError] = useState("");
+  const [manual, setManual] = useState<{path: string; account: string | null} | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [result, setResult] = useState("");
+  const account = cliPath ? (manual?.path === cliPath ? manual.account : null) : status?.account;
+  async function verify() {
+    setChecking(true);
+    setResult("");
+    try {
+      await verifyDshAccount(cliPath);
+      setResult("已收到 DeepSeek 账号回复");
+    } catch (e) {
+      setResult(String(e));
+    } finally {
+      setChecking(false);
+    }
+  }
   const usable = Boolean(cliPath || status?.ok);
   const off = disabled ?? !usable;
   const sub =
@@ -49,8 +65,12 @@ export default function AgentRow({
     setPicking(true);
     setPathError("");
     try {
-      const path = await pickCliPath(cliPath);
-      if (path) onCliPathChange?.(path);
+      const selected = await pickCliPath(kind, cliPath);
+      if (selected) {
+        setManual(selected);
+        setResult("");
+        onCliPathChange?.(selected.path);
+      }
     } catch (error) {
       setPathError(String(error));
     } finally {
@@ -99,7 +119,7 @@ export default function AgentRow({
               <button
                 type="button"
                 className="ag-minibtn"
-                disabled={picking}
+                disabled={picking || checking}
                 aria-label={`选择 ${meta.name} CLI 路径`}
                 onClick={() => void choosePath()}
               >
@@ -109,10 +129,11 @@ export default function AgentRow({
                 <button
                   type="button"
                   className="ag-minibtn"
-                  disabled={picking}
+                  disabled={picking || checking}
                   aria-label={`恢复 ${meta.name} CLI 自动检测`}
                   onClick={() => {
                     setPathError("");
+                    setResult("");
                     onCliPathChange(null);
                   }}
                 >
@@ -141,6 +162,15 @@ export default function AgentRow({
               移出
             </button>
           )}
+        </div>
+      )}
+      {account && <div className="ag-account">{account}</div>}
+      {IS_TAURI && kind === "dsh" && usable && live === "idle" && (
+        <div className="ag-account" aria-live="polite">
+          <button type="button" className="ag-minibtn" disabled={checking || picking} onClick={verify}>
+            {checking ? "验证中…" : "验证账号"}
+          </button>{" "}
+          {result || "发送一条固定测试消息，会消耗账号额度"}
         </div>
       )}
       {pathError && <p className="ag-agent-path-error" role="alert">{pathError}</p>}

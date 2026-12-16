@@ -4,6 +4,9 @@ pub mod agy;
 pub mod claude;
 pub mod codex;
 pub mod dsh;
+pub(crate) mod readiness;
+#[cfg(windows)]
+mod discovery;
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -56,12 +59,11 @@ pub fn resolve_adapter(kind: AgentKind, override_path: Option<&str>) -> Result<B
 }
 
 pub(crate) fn find_cli(kind: AgentKind) -> Option<PathBuf> {
-    let path = crate::process::which(kind.exe_name());
     #[cfg(windows)]
-    if path.is_none() && kind == AgentKind::Dsh {
-        return desktop_dsh();
+    if matches!(kind, AgentKind::Codex | AgentKind::Dsh) {
+        return discovery::locate(kind);
     }
-    path
+    crate::process::which(kind.exe_name())
 }
 
 #[cfg(windows)]
@@ -77,11 +79,17 @@ fn desktop_dsh() -> Option<PathBuf> {
             ) else { continue };
             for name in apps.enum_keys().flatten() {
                 let Ok(app) = apps.open_subkey(name) else { continue };
-                if app.get_value::<String, _>("DisplayName").as_deref().ok() != Some("DeepSeek Harness") {
+                if !app.get_value::<String, _>("DisplayName").is_ok_and(|n| n.eq_ignore_ascii_case("DeepSeek Harness")) {
                     continue;
                 }
-                let Ok(location) = app.get_value::<String, _>("InstallLocation") else { continue };
-                let dir = PathBuf::from(location);
+                let Some(dir) = app.get_value::<String, _>("InstallLocation").ok()
+                    .map(|s| PathBuf::from(s.trim().trim_matches('"')))
+                    .filter(|p| p.is_absolute() && p.is_dir())
+                    .or_else(|| {
+                        let icon: String = app.get_value("DisplayIcon").ok()?;
+                        let icon = icon.trim().trim_end_matches(",0").trim_matches('"');
+                        PathBuf::from(icon).parent().map(|p| p.to_owned())
+                    }) else { continue };
                 let cli = dir.join("resources/runtime/cli/bin/dsh.cmd");
                 if dir.is_absolute() && dir.join("DeepSeek Harness.exe").is_file() && cli.is_file() {
                     return Some(cli);
@@ -93,6 +101,9 @@ fn desktop_dsh() -> Option<PathBuf> {
 }
 
 pub(crate) fn missing_cli(kind: AgentKind) -> String {
+    if kind == AgentKind::Codex {
+        return "请安装 Codex CLI 并用 ChatGPT 登录，或手动选择 codex.exe / codex.cmd。".into();
+    }
     if kind == AgentKind::Dsh {
         return "找不到本机 dsh。请在 DeepSeek Harness 的应用菜单中启用「管理 dsh 命令」，或在群成员中手动选择 dsh 路径。".into();
     }
