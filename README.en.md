@@ -2,62 +2,69 @@
 
 # agent-group
 
-**Orchestrate the AI CLIs installed on your machine into a single collaborative group chat.**
+**Turn the AI command-line tools installed on your machine into a group chat that actually works together.**
 
-One agent acts as the **Leader** and delegates work; the others participate as **members**.
-Every hand-off is expressed as an `@mention`.
+Claude Code, Codex CLI, Antigravity, DeepSeek Harness — each one capable on its own.
+Give them a room: one acts as the Leader and delegates, the rest take work by `@mention`,
+sharing a task board and a working directory.
 
 [![Tauri](https://img.shields.io/badge/Tauri-v2-24C8DB?logo=tauri&logoColor=white)](https://tauri.app)
 [![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev)
 [![Rust](https://img.shields.io/badge/Rust-1.85%2B-CE422B?logo=rust&logoColor=white)](https://www.rust-lang.org)
 [![TypeScript](https://img.shields.io/badge/TypeScript-6-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org)
-[![Windows](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D4?logo=windows&logoColor=white)](#)
+[![Windows](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D4?logo=windows&logoColor=white)](#)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
+
+[![Download Windows installer](https://img.shields.io/badge/Download-Windows%20x64%20installer-2ea44f?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/fngeeeeeeeee/agent-group/releases/download/v0.1.0/agent-group_0.1.0_x64-setup.exe)
+[![Release](https://img.shields.io/badge/Release-v0.1.0%20preview-7c8cff?style=for-the-badge)](https://github.com/fngeeeeeeeee/agent-group/releases/tag/v0.1.0)
 
 <sub>English · [简体中文](./README.md)</sub>
 
 </div>
 
+> [!WARNING]
+> `v0.1.0` is a **pre-release**. The installer is **unsigned**, so Windows SmartScreen will
+> block it once (“More info → Run anyway”). Back up `%APPDATA%\agent-group` and your group
+> working directories before upgrading.
+
 ---
 
 ## Table of Contents
 
-- [Overview](#overview)
+- [What it is](#what-it-is)
 - [Interface](#interface)
 - [Features](#features)
-- [How It Works](#how-it-works)
-- [Requirements](#requirements)
-- [Installation](#installation)
-- [Usage](#usage)
-- [Runtime Files](#runtime-files)
-- [Configuration and Limits](#configuration-and-limits)
-- [Project Structure](#project-structure)
-- [Development and Testing](#development-and-testing)
-- [Roadmap](#roadmap)
-- [Known Limitations](#known-limitations)
+- [How it works](#how-it-works)
+- [Download and install](#download-and-install)
+- [First run](#first-run)
+- [Build from source](#build-from-source)
+- [Working directory and data](#working-directory-and-data)
+- [Configuration and limits](#configuration-and-limits)
+- [Project structure](#project-structure)
+- [Development and testing](#development-and-testing)
+- [Status and roadmap](#status-and-roadmap)
+- [Known limitations](#known-limitations)
 - [Contributing](#contributing)
 - [License](#license)
 
 ---
 
-## Overview
+## What it is
 
-Developers commonly have several AI command-line tools installed side by side —
-Claude Code, Codex CLI, Antigravity, and DeepSeek Harness. Each of them is individually
-capable, but none of them is aware of the others.
+Developers usually have several AI command-line tools installed side by side. Each one can
+work on its own, but they are isolated: you cannot see what the others are doing, and you
+cannot make them divide the work.
 
-`agent-group` gives them a shared conversation space:
+`agent-group` opens a room and puts them in it:
 
-- You post a task to the group.
-- One agent acts as the **Leader**, breaking the task down and delegating sub-tasks.
-- The remaining agents act as **members** and take over whenever they are `@mentioned`.
-- Every turn opens with `@target`, which the orchestrator uses to decide who speaks next.
-- The entire conversation and its artifacts are recorded in `.group/chat.md` and
-  `.group/任务板.md` inside the group's working directory.
+- You post one task;
+- one agent acts as the **Leader**, breaking the task down and delegating sub-tasks;
+- members hand off with `@mentions`, and the orchestrator decides who speaks next;
+- the transcript, the task board and the raw logs all live in one working directory;
+- rounds, call count, per-call timeout and total duration are enforced on the Rust side.
 
-**What this project is not**: it is not another LLM client, not an API gateway,
-and it will not log you in, store your keys, or choose models for you. It only organises
-command-line tools that are already installed and authenticated.
+**It is not** an LLM client, not an API gateway, and it will not log you in, store your keys
+or pick models. It does exactly one thing: **organise CLIs that already work into a team.**
 
 ---
 
@@ -68,56 +75,64 @@ command-line tools that are already installed and authenticated.
 │  Agent 群聊                                          ⚙ 设置    ▦ 任务板     │
 ├───────────────┬────────────────────────────────────────┬───────────────────┤
 │  群聊          │  Claude · Leader                       │  任务板            │
-│               │  收到，我先拆成三步：读代码、改构建、    │                   │
-│  ▸ Claude、    │  再回读验证。                          │  目标              │
-│    Codex      │                                        │  把构建脚本改成…   │
-│               │  Codex                                 │  ────              │
-│  ○ 三人小组    │  @Antigravity 你负责校验产物。          │  待办              │
-│               │                                        │   · 校验产物       │
-│  ○ 单飞        │  Antigravity                           │  进行中            │
-│               │  @Claude 校验完成，退出码 0。           │   · 改构建脚本     │
-│  ＋ 发起群聊   │                                        │  已完成            │
-│               │  ┌──────────────────────────────┐      │   · 读代码         │
-│               │  │ 说点什么…                     │      │                   │
+│               │  收到，我拆成两步：读代码、改构建。      │                   │
+│  ▸ 发布前检查   │                                        │  目标              │
+│    ● 文档整理   │  Codex                                 │  把构建脚本改成…   │
+│  ○ 单飞        │  @Antigravity 你负责校验产物。          │  ────              │
+│  ＋ 发起群聊   │                                        │  待办              │
+│               │  Antigravity                           │   · 校验产物       │
+│               │  @Claude 校验完成，退出码 0。           │  进行中            │
+│               │                                        │   · 改构建脚本     │
+│               │  ┌──────────────────────────────┐      │  已完成            │
+│               │  │ 说点什么…                     │      │   · 读代码         │
 │               │  └──────────────────────────────┘      │                   │
 ├───────────────┴────────────────────────────────────────┴───────────────────┤
 │ 运行记录  ⏸ 暂停  ⏹ 终止        轮次 3/12 · 调用 5/40 · 用时 2:14          │
 └────────────────────────────────────────────────────────────────────────────┘
 ```
 
+A three-column workspace: groups on the left, conversation in the middle, task board on the
+right, run log at the bottom. Two themes (Gothic / Neutral), resizable columns, and an
+overlay task board on narrow windows.
+
 ---
 
 ## Features
 
-| Feature | Description |
-|---|---|
-| Multiple group chats | Switch groups from the left panel. Each group has its own working directory, members, and task board |
-| Leader and members | One Agent delegates work; the others take over when `@mentioned`. The Leader can be mentioned back |
-| Real CLI invocation | Invokes the local `claude` / `codex` / `agy` / `dsh` binaries directly — no simulated conversation |
-| Mention routing | Parses `@target` from each reply to select the next speaker, with a fallback when no one is mentioned |
-| Shared task board | `.group/任务板.md` serves as the group's shared state; the right panel refreshes after every turn |
-| Enforced limits | Rounds, call count, per-call timeout, and total duration are all enforced in Rust; the UI only displays them |
-| Process tree termination | Child processes are attached to a Job Object, so terminating the session reaps the entire tree |
-| Session recovery | After a restart, the conversation, task board, Leader marker, and interrupted state are all preserved |
-| Retry on failure | A failed call can be retried from the same position within the turn, with consumed quota still counted |
-| Browser demo mode | Runs entirely in the browser with a built-in demo engine when no CLI is installed |
+| | Capability | Description |
+|---|---|---|
+| 🗂 | **Multiple groups** | Each group has its own working directory, members, session and task board |
+| 👑 | **Leader and members** | One Leader breaks down and delegates; the rest take work by `@mention`. The Leader can be mentioned back |
+| ⚡ | **Real CLI calls** | Invokes local `claude` / `codex` / `agy` / `dsh` binaries — no simulated conversation |
+| 🎯 | **Mention routing** | Parses `@target` from each reply to pick the next speaker, with a fallback |
+| 🧵 | **Parallel dispatch** | With native takeover off, the Leader can use `@并行` to assign several members at once; a failed item can be retried alone |
+| 🗃 | **Isolation and merge** | Git projects get a detached worktree per attempt, other folders get a copy. Conflicts are reviewed before summarising; non-conflicting additions and edits merge automatically |
+| 📋 | **Shared task board** | `任务板.md` inside the group's `.group` directory is the shared state; the right panel refreshes after every round |
+| 🛡 | **Enforced limits** | Rounds, calls, per-call timeout and total duration are enforced in Rust |
+| 🔪 | **Process trees** | Child processes are attached to a Job Object; stopping reaps the entire tree |
+| 💾 | **SQLite persistence** | Groups, messages, tasks, attempts and resume points are stored transactionally; after a restart you review items and resume manually, never automatically |
+| 🔁 | **Manual retry** | A failed call resumes from the same position in the same round, with consumed quota still counted |
+| 🖥 | **Native client takeover** | Optional: inspect, take over and hand back the same task in the Codex / Claude Code / Antigravity / DeepSeek Harness clients |
+| 🔌 | **DeepSeek Harness desktop dispatch** | Submits and tracks tasks through a local Harness plugin, with approvals, extra instructions, stop and per-turn hand-back |
+| 🔍 | **CLI discovery and account hints** | Finds npm / desktop / uninstall-registry installs and reports login state read-only — it never logs in for you |
+| 🌐 | **Browser demo** | With no CLI installed, the browser demo still walks through the whole flow |
 
 ---
 
-## How It Works
+## How it works
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant U as User
     participant O as Rust orchestrator
-    participant W as .group/ directory
+    participant W as Group workspace
     participant L as Leader CLI
     participant M as Member CLI
 
     U->>O: Submit a task
     O->>W: Initialise chat.md / task board
-    O->>L: Call 1 (prompt delivered via stdin)
+    O->>L: Call 1 (prompt via stdin)
     L-->>O: Reply containing @member
     O->>W: Append reply, write raw log to runs/
     O->>O: mention::route parses @target
@@ -129,31 +144,91 @@ sequenceDiagram
 ```
 
 **Implementation note**: CLIs installed through npm are `.cmd` shims on Windows, so they are
-always launched through `cmd.exe /D /S /C` with `raw_arg`. **Long prompts are passed via
-stdin and never interpolated into the command line**, avoiding escaping bugs and length limits.
+always launched through `cmd.exe /D /S /C` with `raw_arg`. **Long prompts go through stdin
+and are never interpolated into the command line**, avoiding escaping issues and length limits.
+
+**Parallel batches**: each attempt gets its own directory (a detached `git worktree` for Git
+projects, a copy for other folders). When everyone finishes, the orchestrator compares
+SHA-256 and Git state to decide what can merge automatically. On a path conflict, a deletion,
+or an existing uncommitted change in the main directory it **pauses the summary**; review in
+the run log, merge manually if needed, then click “采用主目录现状并汇总”.
 
 ---
 
-## Requirements
+## Download and install
+
+**[⬇ Download the Windows x64 installer (v0.1.0 preview, ~3.5 MB)](https://github.com/fngeeeeeeeee/agent-group/releases/download/v0.1.0/agent-group_0.1.0_x64-setup.exe)**
+
+| Item | Value |
+|---|---|
+| Installer | `agent-group_0.1.0_x64-setup.exe` (3,472,140 bytes) |
+| SHA-256 | `7046c40a759cf9ecbeb512cbf390879b630063ced8c25b5dc25b8ef736322675` |
+| Platform | Windows 10 / 11 x64 |
+| Signing | Unsigned (SmartScreen will warn) |
+| Runtime | WebView2 (bundled on Windows 11; may need an install on Windows 10) |
+
+The installer contains only the app — **no model accounts**. No Rust toolchain or frontend
+build is needed to use it.
+
+### Prepare at least one local CLI (logged in)
+
+- **Codex CLI** — install and run `codex login`, choosing ChatGPT. The app checks PATH, the
+  user npm directory and the Codex desktop bin directory, and confirms the login type via
+  `codex login status` (no quota checks).
+- **DeepSeek Harness** — install and sign in on the desktop. If `dsh` is not detected, enable
+  “管理 dsh 命令” in the Harness menu, or point at
+  `<Harness install dir>\resources\runtime\cli\bin\dsh.cmd` (not the desktop executable).
+  Ordinary group chats use the local account route — no API key and no desktop plugin needed.
+- **Claude Code / Antigravity** — adapted and detected; the most heavily tested platforms on
+  Windows x64 so far are Codex and DeepSeek Harness.
+
+> “验证账号” is **user-triggered**: it sends one fixed message through the DeepSeek account
+> route from a temporary directory, **consuming quota**; Harness may keep that test session.
+> Startup and automatic detection never call a model.
+
+> Native client takeover is optional and requires [configuring the Harness plugin](scripts/deepseek-desktop-smoke.md).
+> A configuration marker does not prove the plugin is online.
+
+---
+
+## First run
+
+1. **Launch the app** — the empty home page shows each CLI's detection result, path and
+   account hint, with a “重新检测” button.
+2. **Start a group** — click **＋ 发起群聊** in the left panel, pick members, designate one
+   Leader, and choose a working directory.
+   > Prefer an **ASCII path without spaces**. Non-ASCII paths work, but the `cmd.exe` code
+   > page can mangle the paths child processes see.
+3. **CLI not found?** Click “选路径” in the dialog to point at it manually; the app validates
+   with `--version`.
+4. **Post the first message** — e.g. “把构建脚本改用 `scripts/tauri.cmd`，然后跑一遍检查”.
+   The Leader starts breaking it down and delegating.
+5. **Watch progress** — the task board updates live; the run log shows each call, its state,
+   duration and retry entry.
+
+**A few useful conventions**
+
+| Convention | Meaning |
+|---|---|
+| `@Codex please change …` | Address one member directly |
+| `@并行` + a structured task list | Dispatch to several members at once (requires **native takeover off**, and at least two members besides the Leader) |
+| `@done` | The Leader closes the round |
+
+Parallel tasks on a Git repository require Git to be installed and the repository to have at
+least one commit.
+
+---
+
+## Build from source
 
 | Dependency | Version | Notes |
 |---|---|---|
-| Windows | 10 / 11 | Requires Job Objects and WebView2 |
+| Windows | 10 / 11 x64 | Requires Job Objects and WebView2 |
 | Node.js | ≥ 20 | Verified on `v26.5.0` |
 | Rust | ≥ 1.85 | Minimum for `edition = "2024"`; verified on `1.100.1` |
+| Visual Studio C++ Build Tools | Latest | Needed to compile Rust on Windows |
 | WebView2 Runtime | Any | Bundled with Windows 11; may need a separate install on Windows 10 |
-| AI CLI | — | At least one, **already authenticated** |
-
-The Windows installer ships only the group chat app. Node.js and Rust are build dependencies.
-Install [Codex CLI](https://github.com/openai/codex) and sign in with ChatGPT, or sign in to
-[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness). The first-run screen checks
-CLI versions and Codex login status. If detection fails, select `codex.exe`, `codex.cmd` or
-`resources/runtime/cli/bin/dsh.cmd` manually. DeepSeek account verification sends one test
-message only when requested and consumes quota. Desktop integration is optional.
-
----
-
-## Installation
+| Git | Any | Only needed for parallel tasks on Git repositories |
 
 ```powershell
 git clone https://github.com/fngeeeeeeeee/agent-group.git
@@ -163,103 +238,111 @@ npm install
 # Development mode (hot reload)
 .\scripts\tauri.cmd dev
 
-# Build the executable only, without an installer
+# Executable only
 .\scripts\tauri.cmd build -- --no-bundle
 # Output: src-tauri\target\release\agent-group.exe
+
+# NSIS installer (downloads the NSIS toolchain on first run)
+.\scripts\tauri.cmd build -- --bundles nsis
+# Output: src-tauri\target\release\bundle\nsis\agent-group_0.1.0_x64-setup.exe
 ```
 
-Run `.\scripts\tauri.cmd build -- --bundles nsis` to generate the installer in
-`src-tauri/target/release/bundle/nsis`. The wrapper respects the current Rust environment.
+`scripts\tauri.cmd` uses the current user's Rust environment (`CARGO_HOME` or
+`%USERPROFILE%\.cargo\bin`); no global PATH or environment changes are required.
 
 ---
 
-## Usage
-
-1. Launch the application and click **＋ 发起群聊** (New group) in the left panel.
-2. Select the agents to include and designate one of them as the Leader.
-3. Choose the working directory for the group. All artifacts, logs, and the task board will be
-   written under `.group/` in that directory.
-   > Prefer an **ASCII path without spaces**. Non-ASCII paths work, but the `cmd.exe` code page
-   > can mangle the paths seen by child processes.
-4. If a CLI is not detected automatically, click **选路径** (Choose path) to point at it manually.
-   The application runs `--version` to validate the selection.
-5. Submit a task in the composer; the Leader begins delegating immediately.
-
----
-
-## Runtime Files
+## Working directory and data
 
 **Group working directory:**
 
 ```
 <group working directory>/
 └── .group/
-    ├── chat.md          Conversation log, appended every turn
-    ├── 任务板.md         Task board: goal / todo / doing / done / blocked / decisions
-    └── runs/            Raw output of every CLI invocation
-        └── 20261210-203413509-1-DeepSeek.log
+    ├── group-<UTF-8 hex of the group id>/   one per group
+    │   ├── chat.md                          conversation log
+    │   ├── 任务板.md                         goal / status / todo / doing / done / blocked / decisions
+    │   ├── runs/                            raw output of every CLI call
+    │   └── deliveries/                      plain-folder copies for parallel attempts
+    └── legacy-owner                         ownership record for legacy flat files
 ```
 
-**Application configuration:**
+> Legacy `chat.md` / `任务板.md` placed directly in `.group/` are still read according to
+> ownership rules: a single group keeps the old path; if several groups shared the folder,
+> the old files stay for manual review and each group gets its own directory.
+
+Git worktrees for parallel attempts live under
+`%USERPROFILE%\.codex\worktrees\<random id>\<repo name>`. Member copies and worktrees are
+currently kept — watch disk usage and clean up manually.
+
+**Application data:**
 
 ```
 %APPDATA%\agent-group\
-├── config.json                    Legacy settings, imported on first read
+├── config.json                    legacy config, imported on first read
 └── sessions\
-    ├── agent-group.sqlite3        Groups, settings, messages, tasks, attempts and checkpoints
-    └── group-*.json               Legacy sessions, imported per group and retained
+    ├── agent-group.sqlite3         groups, settings, messages, tasks, attempts, sessions, resume points
+    └── group-*.json               legacy session archives, imported and kept
 ```
 
-The app bundles SQLite. After migration, new changes go to the database. Workspace Markdown and run logs stay in place. Quit the app before backing up the entire profile directory and relevant workspaces.
-
-After a restart, check the run log for unfinished parallel work. Completed answers are preserved. Verify uncertain attempts against the workspace and logs before manually rerunning a task. If all members finished, resume the Leader summary directly. Restarting never triggers a model call.
+SQLite ships with the app. After upgrading, old JSON stays where it is while new writes go
+to the database; Markdown and run logs in working directories remain authoritative for those
+files. **Quit the app before backing up**, then copy the whole config directory and the
+relevant group working directories.
 
 ---
 
-## Configuration and Limits
+## Configuration and limits
 
-The defaults are defined by `DEFAULT_LIMITS` in `src/types.ts` and enforced on the Rust side:
+Defaults live in `DEFAULT_LIMITS` (`src/types.ts`) and are enforced by Rust:
 
 | Field | Default | Meaning |
 |---|---|---|
-| `max_rounds` | 12 | Maximum number of conversation rounds |
-| `max_calls` | 40 | Maximum CLI invocations, shared across all members |
+| `max_rounds` | 12 | Maximum conversation rounds |
+| `max_calls` | 40 | Maximum CLI invocations, shared by all members |
 | `per_call_timeout_secs` | 600 | Per-call timeout (10 minutes) |
 | `max_duration_secs` | 7200 | Maximum session duration (2 hours) |
 
+Limits are adjustable in settings. Retries and re-dispatch count against the quota already
+consumed.
+
 ---
 
-## Project Structure
+## Project structure
 
 ```
 agent-group/
 ├── src/                       Frontend (React 19 + TypeScript)
 │   ├── App.tsx                Three-column layout, context menu, dialog mounting
 │   ├── useGroups.ts           Multi-group state machine (core)
-│   ├── api.ts                 Tauri call wrapper; IS_TAURI selects backend or demo mode
+│   ├── api.ts                 Tauri command wrapper; IS_TAURI picks backend or demo mode
 │   ├── demo.ts / mock.ts      Browser demo engine and fixtures
 │   ├── types.ts               Group / Config / ChatMessage / Limits types
-│   ├── panels/                13 UI panels
-│   └── ui/                    Shell / ThemeRoot / icons / contextMenu / clipboard
+│   ├── panels/                13 panels: groups / transcript / task board / run log / settings …
+│   └── ui/                    Shell / ThemeRoot / ResizeHandle / contextMenu / clipboard
 │
-└── src-tauri/                 Backend (Rust)
-    └── src/
-        ├── lib.rs             Builder, panic hook, exit on window close
-        ├── config.rs          Group config I/O and legacy config migration
-        ├── process.rs         Child processes: Job Object, timeout, tree kill, log files
-        ├── agent/             Four CLI adapters: claude / codex / agy / dsh
-        ├── mention.rs         @target parsing and routing decisions
-        ├── prompt.rs          Group system prompt and per-turn prompts
-        ├── workspace.rs       .group/ layout, chat.md, task board template, run logs
-        ├── history.rs         Session archives, legacy replay, interruption, retry state
-        ├── board.rs           Task board parser (bilingual sections, lists, checkboxes)
-        ├── orchestrator.rs    Main loop: delegate → route → enforce limits → emit events
-        └── commands.rs        13 commands exposed to the frontend
+└── src-tauri/src/             Backend (Rust)
+    ├── orchestrator.rs        Main loop: scheduling, routing, limits, events
+    ├── orchestrator/
+    │   ├── parallel.rs        Parallel batches and per-item retry
+    │   └── delivery.rs        Worktree / folder isolation, conflict checks, auto-merge
+    ├── agent/                 Four adapters plus discovery and login state: claude / codex / agy / dsh
+    │   └── discovery.rs / readiness.rs
+    ├── native/                Native client takeover (codex / claude / agy / dsh / bridge)
+    ├── process.rs             Child processes: Job Object, timeout, tree kill, log files
+    ├── mention.rs             @target parsing and routing decisions
+    ├── prompt.rs              Group system prompt and per-turn prompts
+    ├── workspace.rs           .group layout, chat.md, task board template, run logs
+    ├── board.rs               Task board parser (bilingual sections, lists, checkboxes)
+    ├── history.rs / history/  SQLite archive, resume points, legacy replay, retry state
+    ├── config.rs / storage.rs Config and storage
+    ├── schema.sql             SQLite schema
+    └── commands.rs / lib.rs   Frontend commands and Tauri entry point
 ```
 
 ---
 
-## Development and Testing
+## Development and testing
 
 ```powershell
 # Frontend
@@ -267,80 +350,89 @@ npm run dev          # Vite dev server (browser demo mode)
 npm run build        # tsc + vite build
 
 # Desktop
-.\scripts\tauri.cmd dev                        # Development mode
-.\scripts\tauri.cmd build -- --no-bundle       # Executable only
+.\scripts\tauri.cmd dev                        # development mode
+.\scripts\tauri.cmd build -- --no-bundle       # executable only
 
-# Rust
+# Tests
+node --test scripts/*.test.mjs                 # Node tests (DeepSeek plugin and bridge)
 cd src-tauri
 cargo check
-cargo test           # 65 unit tests
+cargo test                                     # Rust tests
 ```
 
-> **Rebuild with `build -- --no-bundle` after changing any Rust command**, otherwise you will run
-> a stale executable. The release profile enables `panic = "abort"`, `strip`, and `lto`: builds
-> are slow, and any panic aborts the process with `0xC0000409`. Crash details are written to
+As of 2026-12-16: **94 regular Rust tests** pass (two environment-dependent tests are skipped
+by default; `installed_windows_clients` passes when run separately), **17 Node tests** pass,
+and the frontend and Windows release builds succeed. Real model calls and desktop interaction
+still need manual verification.
+
+> **Rebuild with `build -- --no-bundle` after any Rust command change**, otherwise you run a
+> stale executable. The release profile enables `panic = "abort"`, `strip` and `lto`: builds
+> are slow, and any panic aborts with `0xC0000409`. Crash details go to
 > `%LOCALAPPDATA%\com.agentgroup.app\startup-error.log`.
 
 ---
 
-## Roadmap
+## Status and roadmap
 
 | Phase | Scope | Status |
 |---|---|---|
-| Phase 0 / 1 | Tauri scaffold, four CLI adapters, process runner, config I/O | Done |
-| Phase 2 | Three-column workspace, session state machine, browser demo engine | Done |
-| Phase 2.5 | Astryx component library, frontend rendering layer rewrite | Done |
-| Multi-group | Group switching, per-group workspaces, config migration | Done |
-| Phase 3 | Rust orchestrator, event streaming, live task board | Done |
-| Phase 3.5 | Manual CLI path selection | Done (adapter registry pending a fifth CLI) |
-| Phase 4 | Session recovery, retry on failure | Done |
-| Layout and bubbles | Resizable columns, per-sender chat bubbles | Design settled, not implemented |
-| Native client takeover | Inspect and take over the same task in vendor clients | Design settled, implementation paused |
-| Phase 5 | NSIS packaging and first-run onboarding | Pending clean-machine validation |
+| Phase 0 – 4 | Scaffold, four CLI adapters, three-column workbench, orchestrator, session recovery, retry | Done |
+| Multi-group and layout | Independent workspaces, resizable columns, per-sender chat bubbles | Done |
+| Parallel dispatch | `@并行`, worktree / copy isolation, conflict review, per-item retry | Done (native takeover mode remains serial) |
+| SQLite persistence | Transactional saves, item review after restart, manual batch resume | Done |
+| Native client takeover | Inspect / take over / hand back the same task in vendor clients | Integrated; tested with Codex and DeepSeek, Claude Code and Antigravity pending |
+| DeepSeek desktop dispatch | Harness plugin submit, approval hints, extra instructions, stop, per-turn hand-back | Backend flow passes; real sidebar UI verification pending |
+| Windows distribution | CLI discovery, account hints, empty-home onboarding, NSIS installer | Done; v0.1.0 pre-release published |
+| Phase 5 wrap-up | Clean-machine install / upgrade / uninstall verification, code signing | Pending |
+| Further enhancements | Standalone task panel, error taxonomy, file diff preview, chat search, log cleanup | Pending |
 
 ---
 
-## Known Limitations
+## Known limitations
 
+- **The installer is unsigned**; SmartScreen warns on first run. Compatibility testing is
+  concentrated on Codex and DeepSeek Harness on Windows x64.
 - **Pause only takes effect between calls.** The in-flight call must finish or be terminated.
-- Compatibility testing focuses on Codex and DeepSeek Harness on Windows x64.
-- **Redirected `%APPDATA%`**: if the directory lives on a synced drive, `rename` returns `EXDEV`;
-  the app falls back to a direct overwrite and reports the failure once.
-- **Legacy `.group/chat.md` only replays messages**, not session state. The task board is unaffected
-  as it is always read from disk.
-- **Non-ASCII and spaced paths are risky.** `cmd.exe` interprets arguments using the console code
-  page, which can mangle paths passed to child processes. ASCII paths are recommended.
-- **The composer keeps the native context menu** (intentional, to keep cut and paste reliable).
-- **The frontend ships as a single chunk** (~910 kB, ~290 kB gzipped) with no code splitting yet;
-  the build prints a chunk-size warning.
-- **Adding a fifth CLI requires touching both Rust and the frontend**: `AgentKind` is a closed enum,
-  hard-coded in `config.rs`, `agent/mod.rs`, `types.ts`, plus icons and colours.
+- **Native client takeover supports serial dispatch only**; parallel mode requires it to be
+  turned off.
+- **Parallel copies and Git worktrees are not cleaned up automatically** — watch disk usage.
+- **Auto-merge applies file by file and cannot be rolled back as a batch**; back up the main
+  and member directories before relying on it.
+- **Non-ASCII and spaced paths are risky**: `cmd.exe` interprets arguments using the console
+  code page. ASCII paths are recommended.
+- **Legacy `.group/chat.md` only replays messages**, not session state; the task board is
+  always read from disk.
+- **Redirected `%APPDATA%`**: on a synced drive `rename` returns `EXDEV`; the app falls back
+  to a direct overwrite and reports it once.
+- **The frontend ships as a single chunk** (code splitting not done yet); the build prints a
+  chunk-size warning.
+- **Adding a fifth CLI requires touching both Rust and the frontend**: `AgentKind` is a closed
+  enum, hard-coded in `config.rs`, `agent/mod.rs`, `types.ts`, plus icons and colours.
 
 ---
 
 ## Contributing
 
-The project is under active development. Issues and suggestions are welcome.
+The project is evolving quickly. Issues and suggestions are welcome.
 
 Before opening a pull request, please make sure that:
 
-1. `cargo test` passes in full;
-2. `npm run build` completes without errors;
-3. Changes touching Rust commands have been rebuilt with `build -- --no-bundle` and verified
-   on the desktop.
+1. `npm run build` completes without errors;
+2. `cargo test` passes (or the environment-dependent skips are explained);
+3. changes touching Rust commands have been rebuilt with `build -- --no-bundle` and verified
+   on the desktop;
+4. behaviour or workflow changes are reflected in [`交接.md`](./交接.md).
 
 ---
 
 ## License
 
-This project is licensed under the **GNU Affero General Public License v3.0**.
-See [LICENSE](./LICENSE) for the full text.
+Licensed under the **GNU Affero General Public License v3.0**. See [LICENSE](./LICENSE) for
+the full text.
 
-In short:
-
-- You are free to use, modify, and distribute this project;
-- If you distribute a modified version, or make it available to others over a network,
+- You are free to use, modify and distribute this project;
+- if you distribute a modified version, or make it available to others over a network,
   **your modifications must also be released under AGPL-3.0**;
-- Copyright and license notices must be retained.
+- copyright and licence notices must be retained.
 
 Copyright (C) 2026 fngeeeeeeeee
