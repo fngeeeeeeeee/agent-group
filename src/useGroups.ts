@@ -121,6 +121,8 @@ async function restoreGroup(gc: GroupConfig): Promise<Group> {
       messages,
       session: history.state,
       canRetry: history.can_retry,
+      parallelTasks: history.parallel_tasks,
+      archivedBatch: history.archived_batch,
       native: history.pending_native,
       nativeArchived: Boolean(history.pending_native),
       usage: {
@@ -241,7 +243,7 @@ export function useGroups() {
             patch(e.group_id, () => ({ session: e.state, canRetry: e.can_retry }));
             break;
           case "parallel":
-            patch(e.group_id, () => ({ parallelTasks: e.tasks }));
+            patch(e.group_id, () => ({ parallelTasks: e.tasks, archivedBatch: false }));
             break;
           case "native":
             patch(e.group_id, () => ({ native: e.session, nativeArchived: false }));
@@ -638,6 +640,7 @@ export function useGroups() {
         canRetry: false,
         turn: null,
         parallelTasks: undefined,
+        archivedBatch: false,
         usage: { ...EMPTY_USAGE },
         runtime: { ...idleRuntime(), [lead]: "running" },
       }));
@@ -717,11 +720,11 @@ export function useGroups() {
     (gid: string) => {
       const g = groupsRef.current.find((x) => x.id === gid);
       if (api.IS_TAURI && g?.session === "waiting_decision") {
-        if (g.parallelTasks?.length) {
+        if (g.parallelTasks?.length && !g.archivedBatch && !g.canRetry) {
           void api.stopChat(gid).catch((error) => say(gid, String(error), true));
           return;
         }
-        void api.endNativeFailure(gid).then(() => patch(gid, () => ({ session: "stopped", canRetry: false })))
+        void api.endNativeFailure(gid).then(() => patch(gid, () => ({ session: "stopped", canRetry: false, archivedBatch: false })))
           .catch((error) => say(gid, String(error), true));
         return;
       }
@@ -737,8 +740,13 @@ export function useGroups() {
   );
 
   const retryParallel = useCallback((gid: string, taskId: string) => {
-    void api.retryParallelTask(gid, taskId).catch((error) => say(gid, String(error), true));
-  }, [say]);
+    const group = groupsRef.current.find((g) => g.id === gid);
+    if (!group || group.session !== "waiting_decision") return;
+    const request = group.archivedBatch
+      ? api.resumeBatch(chatOptions(group, limits, bypass, nativeClients), taskId)
+      : api.retryParallelTask(gid, taskId);
+    void request.catch((error) => say(gid, String(error), true));
+  }, [say, limits, bypass, nativeClients]);
 
   const saveSettings = useCallback((nextLimits: Limits, nextBypass: boolean, nextNativeClients: boolean) => {
     setLimits(nextLimits);

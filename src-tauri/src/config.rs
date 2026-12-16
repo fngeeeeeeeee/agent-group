@@ -1,8 +1,9 @@
-//! 用户配置：成员表、限额、工作区。存放在 %APPDATA%\agent-group\config.json。
+//! 用户配置：成员表、限额、工作区。SQLite 为主存储，旧 config.json 只在首次读取时导入。
 
-use std::path::PathBuf;
+use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
+use std::path::{Path, PathBuf};
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -110,7 +111,10 @@ impl Config {
             }
             let leaders = g.members.iter().filter(|m| m.is_leader).count();
             if leaders != 1 {
-                bail!("群「{}」必须且只能有 1 个 Leader，当前有 {leaders} 个", g.name);
+                bail!(
+                    "群「{}」必须且只能有 1 个 Leader，当前有 {leaders} 个",
+                    g.name
+                );
             }
             if g.members.len() > 4 {
                 bail!("群「{}」最多 4 个 agent", g.name);
@@ -163,34 +167,57 @@ pub fn config_path() -> PathBuf {
 }
 
 pub fn load() -> Result<Config> {
-    let path = config_path();
-    let mut cfg = match std::fs::read_to_string(&path) {
-        Ok(text) => serde_json::from_str(&text)
+    load_at(&config_path())
+}
+
+fn load_at(path: &Path) -> Result<Config> {
+    let mut db = crate::storage::open(&path.with_file_name("sessions"))?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let settings: Option<String> = tx
+        .query_row("SELECT data FROM settings WHERE id=1", [], |r| r.get(0))
+        .optional()?;
+    if let Some(settings) = settings {
+        let mut cfg: Config = serde_json::from_str(&settings)?;
+        let mut stmt = tx.prepare("SELECT data FROM groups ORDER BY position")?;
+        for row in stmt.query_map([], |row| row.get::<_, String>(0))? {
+            cfg.groups.push(serde_json::from_str(&row?)?);
+        }
+        return Ok(cfg);
+    }
+    let mut cfg: Config = match std::fs::read_to_string(path) {
+        Ok(text) => serde_json::from_str(text.trim_start_matches('\u{feff}'))
             .with_context(|| format!("配置文件格式损坏：{}", path.display()))?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Config {
-            limits: Limits::default(),
-            ..Default::default()
-        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Config::default()),
         Err(e) => return Err(e).with_context(|| format!("读取配置失败：{}", path.display())),
     };
     cfg.migrate_legacy();
+    store_config(&tx, &cfg)?;
+    tx.commit()?;
     Ok(cfg)
 }
 
+fn store_config(tx: &Transaction<'_>, cfg: &Config) -> Result<()> {
+    let mut options = cfg.clone();
+    options.groups.clear();
+    tx.execute(
+        "INSERT OR REPLACE INTO settings VALUES(1,?1)",
+        [serde_json::to_string(&options)?],
+    )?;
+    tx.execute("DELETE FROM groups", [])?;
+    for (position, group) in cfg.groups.iter().enumerate() {
+        tx.execute(
+            "INSERT INTO groups VALUES(?1,?2,?3)",
+            params![group.id, position as i64, serde_json::to_string(group)?],
+        )?;
+    }
+    Ok(())
+}
+
 pub fn save(cfg: &Config) -> Result<()> {
-    let path = config_path();
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let text = serde_json::to_string_pretty(cfg)?;
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, &text)?;
-    // 重定向的 AppData、同步盘上「重命名覆盖」会返回 EXDEV，退回到直接覆写
-    if let Err(e) = std::fs::rename(&tmp, &path) {
-        std::fs::write(&path, &text)
-            .with_context(|| format!("写入配置失败：{}（改名也失败：{e}）", path.display()))?;
-        let _ = std::fs::remove_file(&tmp);
-    }
+    let mut db = crate::storage::open(&config_path().with_file_name("sessions"))?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    store_config(&tx, cfg)?;
+    tx.commit()?;
     Ok(())
 }
 
@@ -231,6 +258,34 @@ mod tests {
             bypass_permissions: false,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn sqlite_imports_once_and_rolls_back_duplicate_groups() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir(&root).unwrap();
+        let path = root.join("config.json");
+        let original = serde_json::to_string(&valid()).unwrap();
+        std::fs::write(&path, &original).unwrap();
+        let mut cfg = load_at(&path).unwrap();
+        assert_eq!(cfg.groups[0].name, "主力群");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+        let mut db = crate::storage::open(&root.join("sessions")).unwrap();
+        cfg.groups[0].name = "更新".into();
+        let tx = db.transaction().unwrap();
+        store_config(&tx, &cfg).unwrap();
+        tx.commit().unwrap();
+        cfg.native_clients = true;
+        cfg.groups.push(cfg.groups[0].clone());
+        let tx = db.transaction().unwrap();
+        assert!(store_config(&tx, &cfg).is_err());
+        drop(tx);
+        drop(db);
+        let saved = load_at(&path).unwrap();
+        assert_eq!(saved.groups.len(), 1);
+        assert_eq!(saved.groups[0].name, "更新");
+        assert!(!saved.native_clients);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -305,7 +360,12 @@ mod tests {
         for i in 0..4 {
             c.groups[0].members.push(member(
                 &format!("m{i}"),
-                [AgentKind::Claude, AgentKind::Codex, AgentKind::Agy, AgentKind::Dsh][i],
+                [
+                    AgentKind::Claude,
+                    AgentKind::Codex,
+                    AgentKind::Agy,
+                    AgentKind::Dsh,
+                ][i],
                 false,
             ));
         }
@@ -359,7 +419,8 @@ mod tests {
         let mut cfg: Config =
             serde_json::from_str(r#"{"workspace":"C:/old","members":[]}"#).unwrap();
         cfg.migrate_legacy();
-        let value: serde_json::Value = serde_json::from_str(&serde_json::to_string(&cfg).unwrap()).unwrap();
+        let value: serde_json::Value =
+            serde_json::from_str(&serde_json::to_string(&cfg).unwrap()).unwrap();
         assert!(value.get("members").is_none(), "旧字段不该再写出");
         assert_eq!(value["groups"][0]["workspace"], "C:/old");
     }

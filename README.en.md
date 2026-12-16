@@ -203,9 +203,15 @@ before invoking `npm run tauri`. If Rust is installed on a non-default drive, ru
 
 ```
 %APPDATA%\agent-group\
-├── config.json          Groups, members, limits, and permission mode
-└── sessions\            Desktop session archives (messages, state, usage, last route)
+├── config.json                    Legacy settings, imported on first read
+└── sessions\
+    ├── agent-group.sqlite3        Groups, settings, messages, tasks, attempts and checkpoints
+    └── group-*.json               Legacy sessions, imported per group and retained
 ```
+
+The app bundles SQLite. After migration, new changes go to the database. Workspace Markdown and run logs stay in place. Quit the app before backing up the entire profile directory and relevant workspaces.
+
+After a restart, check the run log for unfinished parallel work. Completed answers are preserved. Verify uncertain attempts against the workspace and logs before manually rerunning a task. If all members finished, resume the Leader summary directly. Restarting never triggers a model call.
 
 ---
 

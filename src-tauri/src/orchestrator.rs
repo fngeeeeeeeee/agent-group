@@ -20,7 +20,7 @@ use crate::prompt;
 use crate::workspace::Workspace;
 
 mod parallel;
-pub use parallel::ParallelTask;
+pub use parallel::{ParallelTask,ParallelState};
 
 pub const EVENT_NAME: &str = "agent-group:event";
 
@@ -141,6 +141,8 @@ pub enum GroupEvent {
         error: bool,
     },
     Turn {
+        #[serde(skip)]
+        attempt: Option<(Box<RetryCheckpoint>,String,bool)>,
         group_id: String,
         from: AgentKind,
         to: Option<AgentKind>,
@@ -162,6 +164,7 @@ pub enum GroupEvent {
     Parallel {
         group_id: String,
         tasks: Vec<ParallelTask>,
+        calls:u32,
     },
     Board {
         group_id: String,
@@ -262,7 +265,7 @@ pub fn start(app: AppHandle, sessions: Sessions, job: ChatStart) -> Result<(), S
         .map_err(|e| format!("无法确定群工作目录：{e}"))?;
     let handle = sessions.begin(&job.group_id)?;
     let gid = job.group_id.clone();
-    let recorder = match Recorder::start(&gid, &ws, &job.task) {
+    let recorder = match Recorder::start(&gid, &ws, &job) {
         Ok(recorder) => recorder,
         Err(error) => {
             sessions.end(&gid);
@@ -315,6 +318,83 @@ pub fn recover_native(app: AppHandle, sessions: Sessions, request: ChatRetry, se
     }
 }
 
+pub fn resume_batch(
+    app: AppHandle,
+    sessions: Sessions,
+    request: ChatRetry,
+    task_id: String,
+) -> Result<(), String> {
+    let gid = request.group_id.clone();
+    let (mut recorder, job, tasks, rounds, mut calls, seconds) =
+        Recorder::open_batch(&gid).map_err(|e| format!("{e:#}"))?;
+    let leader = job
+        .members
+        .iter()
+        .find(|m| m.is_leader)
+        .ok_or("批次缺少 Leader")?
+        .cli;
+    let mut checkpoint = RetryCheckpoint {
+        job,
+        call: RetryCall {
+            agent: leader,
+            sender: "并行任务结果".into(),
+            message: String::new(),
+            rounds: rounds + 1,
+            calls,
+            elapsed: Duration::from_secs(seconds),
+            completed_reply: None,
+            claude_resume: None,
+        },
+    }
+    .prepare(request)?;
+    let job = checkpoint.job;
+    if job.native_clients
+        || job.max_calls.saturating_sub(calls)
+            < 1 + tasks.iter().filter(|t| t.reply.is_none()).count() as u32
+    {
+        return Err("恢复并行批次需关闭原生接管，并预留未完成项和 Leader 汇总的调用额度".into());
+    }
+    parallel::restore(&job, tasks.clone(), &task_id)?;
+    let ws = Workspace::for_group(&job.workspace, &gid).map_err(|e| e.to_string())?;
+    ws.ensure_layout(&job.task).map_err(|e| e.to_string())?;
+    let handle = sessions.begin(&gid)?;
+    if let Err(e) = recorder.begin_retry() {
+        sessions.end(&gid);
+        return Err(e.to_string());
+    }
+    tauri::async_runtime::spawn(async move {
+        let sink = Sink::App {
+            app,
+            recorder: Arc::new(Mutex::new(recorder)),
+        };
+        set_state(&sink, &gid, SessionState::Running);
+        let started = Instant::now();
+        let elapsed = || Duration::from_secs(seconds) + started.elapsed();
+        let summary = match parallel::restore(&job, tasks, &task_id) {
+            Ok(work) => {
+                parallel::run(
+                    &sink, &job, &handle, &ws, work, rounds, &mut calls, &elapsed,
+                )
+                .await
+            }
+            Err(error) => {
+                say(&sink, &gid, error, true);
+                None
+            }
+        };
+        if let Some(summary) = summary {
+            checkpoint.call.message = summary;
+            checkpoint.call.calls = calls;
+            checkpoint.call.elapsed = elapsed();
+            run(sink, job, handle, Some(checkpoint.call)).await;
+        } else {
+            set_state(&sink, &gid, SessionState::Stopped);
+        }
+        sessions.end(&gid);
+    });
+    Ok(())
+}
+
 fn launch(
     app: AppHandle, sessions: Sessions, job: ChatStart, handle: Handle, recorder: Recorder,
     retry: Option<RetryCall>,
@@ -358,6 +438,13 @@ enum Sink {
 }
 
 impl Sink {
+    fn saved_latest(&self) -> bool {
+        match self {
+            Self::App { recorder, .. } => recorder.lock().is_ok_and(|r|r.saved_latest()),
+            Self::Test(_) => true,
+        }
+    }
+
     fn emit(&self, ev: GroupEvent) {
         match self {
             Sink::App { app, recorder } => {
@@ -584,6 +671,7 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
         };
 
         let call_number = calls + u32::from(!resuming);
+        let log = ws.new_run_log(&current);
         emit(
             &sink,
             GroupEvent::Turn {
@@ -593,9 +681,36 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
                 round: rounds,
                 call: call_number,
                 reason: "thinking",
+                attempt: (!resuming).then(|| {
+                    (
+                        Box::new(RetryCheckpoint {
+                            job: job.clone(),
+                            call: RetryCall {
+                                agent: kind,
+                                sender: sender.clone(),
+                                message: message.clone(),
+                                rounds,
+                                calls: call_number,
+                                elapsed: elapsed(),
+                                completed_reply: None,
+                                claude_resume: None,
+                            },
+                        }),
+                        log.display().to_string(),
+                        retry_this_call,
+                    )
+                }),
             },
         );
 
+        if !sink.saved_latest() {
+            fail(
+                "无法保存调用恢复点，本次未派发。请检查存储空间。".into(),
+                calls,
+                false,
+            );
+            return;
+        }
         let incoming = prompt::Incoming {
             from: &sender,
             text: &message,
@@ -620,7 +735,6 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
             bypass: job.bypass,
         };
 
-        let log = ws.new_run_log(&current);
         let native_call = job.native_clients || recovered_claude.is_some();
         let mut submitted = false;
         let announce = |session: Option<native::View>| {
@@ -798,6 +912,7 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
                     round: rounds,
                     call: calls,
                     reason: "done",
+                    attempt: None,
                 },
             );
             set_state(&sink, &gid, SessionState::Done);
@@ -816,6 +931,7 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
                 group_id: gid.clone(),
                 from: kind,
                 to: Some(target_kind),
+                attempt: None,
                 round: rounds,
                 call: calls,
                 reason,
@@ -1061,6 +1177,67 @@ mod tests {
         assert!(parallel::parse_plan(plan, &job, 1, job.max_rounds).is_err());
         assert!(parallel::parse_plan(&plan.replace("Right", "Left"), &job, 1, 1).is_err());
         assert!(parallel::parse_plan(&plan.replace("Right", "Leader"), &job, 1, 1).is_err());
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn sqlite_restarts_batch_without_rerunning_successful_members() {
+        // Run both halves in separate processes so APPDATA never points at the user's profile.
+        const PHASE: &str = "AG_TEST_BATCH_PHASE";
+        let Ok(phase) = std::env::var(PHASE) else {
+            let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+            std::fs::create_dir(&root).unwrap();
+            for stage in ["before", "after"] {
+                let result = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact", "orchestrator::tests::sqlite_restarts_batch_without_rerunning_successful_members", "--nocapture"])
+                    .env(PHASE, stage).env("APPDATA", &root).output().unwrap();
+                assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+            }
+            assert_eq!(std::fs::read_to_string(root.join("work/right.txt")).unwrap().lines().count(), 1);
+            assert!(!root.join("work/left.txt").exists());
+            std::fs::remove_dir_all(root).unwrap();
+            return;
+        };
+        let root = PathBuf::from(std::env::var_os("APPDATA").unwrap()).join("work");
+        let ws = Workspace::for_group(&root, "g1").unwrap();
+        if phase == "before" {
+            ws.ensure_layout("test").unwrap();
+            let mut members = vec![spec("Leader", AgentKind::Claude, true),
+                spec("Left", AgentKind::Codex, false), spec("Right", AgentKind::Dsh, false)];
+            for (i, name) in [(1, "left"), (2, "right")] {
+                let path = root.join(format!("{name}.cmd"));
+                std::fs::write(&path, format!("@echo off\r\necho once>>{name}.txt\r\necho {{\"type\":\"final\",\"text\":\"new-result\"}}\r\n")).unwrap();
+                members[i].cli_path = Some(path.display().to_string());
+            }
+            let mut chat = job(members);
+            chat.workspace = root.display().to_string();
+            let mut recorder = Recorder::start("g1", &ws, &chat).unwrap();
+            let tasks = ["Left", "Right"].into_iter().map(|name| ParallelTask {
+                id: name.into(), member: name.into(), task: name.into(), state: ParallelState::Running,
+                attempt: 1, log: None, detail: None, reply: None, output_seq: None,
+            }).collect();
+            assert!(recorder.record(&GroupEvent::Parallel {group_id:"g1".into(),tasks,calls:3}).is_none());
+            assert!(recorder.record(&GroupEvent::Message {group_id:"g1".into(),from:"Left".into(),
+                agent:Some(AgentKind::Codex),role:Some("member"),text:"saved-result".into(),meta:None,error:false}).is_none());
+            return;
+        }
+        let (mut recorder,chat,tasks,_,mut calls,_) = Recorder::open_batch("g1").unwrap();
+        assert_eq!(calls,3);
+        assert_eq!(tasks[1].state,ParallelState::Unconfirmed);
+        assert!(parallel::restore(&chat,tasks.clone(),"Left").is_err());
+        assert!(parallel::restore(&chat,tasks.clone(),"").is_err());
+        let work = parallel::restore(&chat,tasks,"Right").unwrap();
+        let sink = test_sink();
+        let summary = tokio::time::timeout(Duration::from_secs(10),
+            parallel::run(&sink,&chat,&handle(false,false),&ws,work,1,&mut calls,&|| Duration::ZERO)
+        ).await.unwrap().unwrap();
+        assert_eq!(calls,4);
+        assert!(summary.contains("saved-result") && summary.contains("new-result"));
+        for event in events_of(&sink) { assert!(recorder.record(&event).is_none()); }
+        drop(recorder);
+        let (_,chat,tasks,_,_,_) = Recorder::open_batch("g1").unwrap();
+        assert!(tasks.iter().all(|t| t.output_seq.is_some()));
+        assert!(parallel::restore(&chat,tasks,"").is_ok());
     }
 
     #[cfg(windows)]

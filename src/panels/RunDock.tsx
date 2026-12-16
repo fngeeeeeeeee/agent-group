@@ -26,6 +26,7 @@ function readCollapsed(): boolean {
 
 const TASK_STATE: Record<ParallelTask["state"], string> = {
   queued: "待执行",
+  unconfirmed: "待核对",
   running: "运行中",
   succeeded: "已完成",
   failed: "失败",
@@ -125,12 +126,15 @@ export default function RunDock({ messages, resizeHandle, native, nativeArchived
               <div className="ag-parallel-task-label">
                 <strong>{task.member}</strong> · {TASK_STATE[task.state]} · {task.task}
               </div>
-              {task.detail && <details><summary>失败详情</summary><div>{task.detail}</div></details>}
-              {task.state === "failed" && canRetryParallel && (
-                <Button label={`重试 ${task.member}`} variant="secondary" size="sm" onClick={() => onRetryParallel(task.id)} />
+              {task.detail && <details><summary>查看详情</summary><div>{task.detail}</div></details>}
+              {(task.state === "failed" || task.state === "unconfirmed") && canRetryParallel && (
+                <Button label={task.state === "unconfirmed" ? "已核对，重新执行" : `重试 ${task.member}`} variant="secondary" size="sm" onClick={() => onRetryParallel(task.id)} />
               )}
             </div>
           ))}
+          {canRetryParallel && !!parallelTasks?.length && parallelTasks.every(task => task.state === "succeeded") && (
+            <Button label="继续 Leader 汇总" variant="primary" size="sm" onClick={() => onRetryParallel("")} />
+          )}
           {lines.length === 0 && !parallelTasks?.length ? (
             <span style={{ color: "var(--color-text-secondary)" }}>
               还没有调用记录。发一句话让 Leader 跑一轮，这里会显示每次调用的耗时和退出码。

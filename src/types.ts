@@ -132,7 +132,7 @@ export type ParallelTask = {
   id: string;
   member: string;
   task: string;
-  state: "queued" | "running" | "succeeded" | "failed" | "cancelled";
+  state: "queued" | "running" | "succeeded" | "failed" | "cancelled" | "unconfirmed";
   detail: string | null;
 };
 
@@ -146,6 +146,7 @@ export type Group = {
   session: SessionState;
   canRetry: boolean;
   parallelTasks?: ParallelTask[];
+  archivedBatch?: boolean;
   native?: NativeSession | null;
   nativeArchived?: boolean;
   usage: Usage;
@@ -170,6 +171,8 @@ export type RunOnceResult = {
 };
 
 export type GroupHistory = {
+  parallel_tasks: ParallelTask[];
+  archived_batch: boolean;
   state: SessionState;
   can_retry: boolean;
   pending_native?: NativeSession | null;

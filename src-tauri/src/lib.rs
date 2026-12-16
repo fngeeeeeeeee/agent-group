@@ -9,6 +9,7 @@ pub mod board;
 pub mod commands;
 pub mod config;
 mod history;
+mod storage;
 pub mod mention;
 mod native;
 
@@ -104,6 +105,7 @@ pub fn run() {
             commands::start_chat,
             commands::retry_chat,
             commands::retry_parallel_task,
+            commands::resume_batch,
             commands::pause_chat,
             commands::resume_chat,
             commands::stop_chat,

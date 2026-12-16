@@ -1,7 +1,10 @@
 //! 每个群单独保存桌面会话。工作区的 Markdown 仍供 agent 阅读。
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufWriter, Write as _};
+use std::io;
+#[cfg(test)]
+mod sqlite_tests;
+mod store;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -9,7 +12,7 @@ use chrono::{Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
 use serde::{Deserialize, Serialize};
 
 use crate::config::{self, AgentKind};
-use crate::orchestrator::{GroupEvent, RetryCheckpoint};
+use crate::orchestrator::{ChatStart, GroupEvent, ParallelState, ParallelTask, RetryCheckpoint};
 use crate::workspace::{ARCHIVE_MARKER, Workspace};
 
 const VERSION: u32 = 1;
@@ -69,7 +72,18 @@ struct History {
     version: u32,
     group_id: String,
     state: SessionState,
+    #[serde(default, skip_serializing)]
     messages: Vec<Message>,
+    #[serde(default)]
+    run_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    job: Option<ChatStart>,
+    #[serde(default)]
+    serial: Option<ParallelTask>,
+    #[serde(skip)]
+    tasks: Vec<ParallelTask>,
+    #[serde(default)]
+    batch_pending: bool,
     usage: Usage,
     turn: Option<Turn>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -87,6 +101,8 @@ pub struct HistoryView {
     usage: Usage,
     turn: Option<Turn>,
     can_retry: bool,
+    parallel_tasks: Vec<ParallelTask>,
+    archived_batch: bool,
     pending_native: Option<crate::native::View>,
 }
 
@@ -97,6 +113,11 @@ impl History {
             group_id: group_id.into(),
             state: SessionState::Idle,
             messages: Vec::new(),
+            job: None,
+            serial: None,
+            run_id: String::new(),
+            tasks: vec![],
+            batch_pending: false,
             usage: Usage::default(),
             turn: None,
             last_native: None,
@@ -114,7 +135,7 @@ fn archive_path(dir: &Path, group_id: &str) -> PathBuf {
     dir.join(crate::workspace::group_key(group_id) + ".json")
 }
 
-fn read(path: &Path, group_id: &str) -> Result<Option<History>> {
+fn read_json(path: &Path, group_id: &str) -> Result<Option<History>> {
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -129,72 +150,137 @@ fn read(path: &Path, group_id: &str) -> Result<Option<History>> {
 }
 
 pub fn load(group_id: &str, workspace: &str) -> Result<HistoryView> {
-    let mut history = match read(&archive_path(&archive_dir(), group_id), group_id)? {
+    load_at(&archive_dir(), group_id, workspace)
+}
+
+fn load_at(dir: &Path, group_id: &str, workspace: &str) -> Result<HistoryView> {
+    let mut db = crate::storage::open(dir)?;
+    let mut history = match store::read(&mut db, &archive_path(dir, group_id), group_id)? {
         Some(history) => history,
         None => {
             let mut history = History::empty(group_id);
             if !workspace.is_empty() {
                 history.messages = read_legacy(&Workspace::for_group(workspace, group_id)?)?;
+                if !history.messages.is_empty() {
+                    let mut recorder = Recorder::open(dir, group_id)?;
+                    if recorder.history.state == SessionState::Idle
+                        && recorder.history.messages.is_empty()
+                    {
+                        recorder.history.messages = history.messages;
+                        recorder.save()?;
+                    }
+                    history = recorder.history;
+                }
             }
             history
         }
     };
+    let archived_batch = history.has_batch();
+    history.mark_uncertain();
     let interrupted_retry = history.has_interrupted_retry();
     if matches!(history.state, SessionState::Running | SessionState::Paused)
         || (history.state == SessionState::WaitingDecision && history.retry.is_none())
     {
-        history.state = if interrupted_retry {
+        history.state = if interrupted_retry || archived_batch {
             SessionState::WaitingDecision
         } else {
             SessionState::Interrupted
         };
     }
-    if interrupted_retry {
+    if archived_batch {
+        history.messages.push(Message{kind:MessageKind::System,ts:Local::now().timestamp_millis(),
+            from:"系统".into(),agent_id:None,role:None,meta:None,error:true,
+            text:"上次并行任务尚未汇总。已完成的结果已保留，请在运行记录中核对未完成项，再手动继续或结束。".into()});
+    } else if interrupted_retry {
         history.messages.push(Message {
             kind: MessageKind::System,
             ts: Local::now().timestamp_millis(),
             from: "系统".into(),
             agent_id: None,
             role: None,
-            text: "上次重试被中断，执行结果待确认。请先检查工作目录和运行日志，再决定重试或结束。".into(),
+            text: "上次调用被中断，执行结果待确认。请先检查工作目录和运行日志，再决定重试或结束。"
+                .into(),
             meta: None,
             error: true,
         });
     }
-    let pending_native = if history.state == SessionState::Interrupted && history.native_continuation.is_some() {
-        history.last_native
-    } else { None };
+    let pending_native =
+        if history.state == SessionState::Interrupted && history.native_continuation.is_some() {
+            history.last_native
+        } else {
+            None
+        };
     Ok(HistoryView {
         state: history.state,
         messages: history.messages,
         usage: history.usage,
         turn: history.turn,
-        can_retry: matches!(history.state, SessionState::Error | SessionState::WaitingDecision) && history.retry.is_some(),
+        can_retry: matches!(
+            history.state,
+            SessionState::Error | SessionState::WaitingDecision
+        ) && history.retry.is_some(),
         pending_native,
+        parallel_tasks: history.tasks,
+        archived_batch,
     })
 }
 
 impl History {
+    fn has_batch(&self) -> bool {
+        self.batch_pending
+            && self.job.is_some()
+            && !self.tasks.is_empty()
+            && matches!(
+                self.state,
+                SessionState::WaitingDecision | SessionState::Paused | SessionState::Running
+            )
+    }
+
+    fn mark_uncertain(&mut self) {
+        for t in &mut self.tasks {
+            if matches!(t.state, ParallelState::Running | ParallelState::Queued) {
+                t.state = ParallelState::Unconfirmed;
+                t.detail = Some(format!(
+                    "上次执行状态不明。请先检查工作目录和日志，再决定是否执行。{}",
+                    t.log.as_deref().unwrap_or("")
+                ));
+            }
+        }
+    }
+
     fn has_interrupted_retry(&self) -> bool {
         matches!(self.state, SessionState::Running | SessionState::Paused)
-            && self.retry.is_some() && self.native_continuation.is_none()
+            && self.retry.is_some()
+            && self.native_continuation.is_none()
     }
 }
 
 pub struct Recorder {
-    path: PathBuf,
+    db: rusqlite::Connection,
+    saved: usize,
     history: History,
     _lock: File,
     warned: bool,
 }
 
 impl Recorder {
-    pub fn start(group_id: &str, workspace: &Workspace, task: &str) -> Result<Self> {
+    pub fn start(group_id: &str, workspace: &Workspace, job: &ChatStart) -> Result<Self> {
         let mut recorder = Self::open(&archive_dir(), group_id)?;
         let history = &mut recorder.history;
+        anyhow::ensure!(
+            !history.has_batch()
+                && !history.has_interrupted_retry()
+                && history.native_continuation.is_none(),
+            "此群有未处理的存档，请先核对、交还或结束任务"
+        );
         if history.state == SessionState::Idle && history.messages.is_empty() {
             history.messages = read_legacy(workspace)?;
         }
+        history.run_id = uuid::Uuid::new_v4().to_string();
+        history.job = Some(job.clone());
+        history.serial = None;
+        history.tasks.clear();
+        history.batch_pending = false;
         history.state = SessionState::Running;
         history.usage = Usage::default();
         history.turn = None;
@@ -207,7 +293,7 @@ impl Recorder {
             from: "你".into(),
             agent_id: None,
             role: None,
-            text: task.into(),
+            text: job.task.clone(),
             meta: None,
             error: false,
         });
@@ -215,13 +301,37 @@ impl Recorder {
         Ok(recorder)
     }
 
+    pub fn open_batch(
+        group_id: &str,
+    ) -> Result<(Self, ChatStart, Vec<ParallelTask>, u32, u32, u64)> {
+        let mut recorder = Self::open(&archive_dir(), group_id)?;
+        let h = &mut recorder.history;
+        anyhow::ensure!(h.has_batch(), "没有待恢复的并行任务");
+        h.mark_uncertain();
+        let job = h.job.clone().context("缺少批次上下文")?;
+        let tasks = h.tasks.clone();
+        let Usage {
+            rounds,
+            calls,
+            elapsed_secs,
+        } = h.usage;
+        Ok((recorder, job, tasks, rounds, calls, elapsed_secs))
+    }
+
     pub fn open_retry(group_id: &str) -> Result<(Self, RetryCheckpoint)> {
         let recorder = Self::open(&archive_dir(), group_id)?;
-        if !matches!(recorder.history.state, SessionState::Error | SessionState::WaitingDecision)
-            && !recorder.history.has_interrupted_retry() {
+        if !matches!(
+            recorder.history.state,
+            SessionState::Error | SessionState::WaitingDecision
+        ) && !recorder.history.has_interrupted_retry()
+        {
             bail!("当前会话没有可重试的失败调用");
         }
-        let checkpoint = recorder.history.retry.clone().context("找不到失败调用的重试存档")?;
+        let checkpoint = recorder
+            .history
+            .retry
+            .clone()
+            .context("找不到失败调用的重试存档")?;
         Ok((recorder, *checkpoint))
     }
 
@@ -232,24 +342,41 @@ impl Recorder {
 
     pub fn end_native_failure(group_id: &str) -> Result<()> {
         let mut recorder = Self::open(&archive_dir(), group_id)?;
-        if recorder.history.state != SessionState::WaitingDecision && !recorder.history.has_interrupted_retry() {
+        if recorder.history.state != SessionState::WaitingDecision
+            && !recorder.history.has_interrupted_retry()
+            && !recorder.history.has_batch()
+        {
             bail!("会话已经切换");
         }
         recorder.history.state = SessionState::Stopped;
+        recorder.history.batch_pending = false;
+        recorder.history.job = None;
         recorder.history.retry = None;
         recorder.save()
     }
 
-    pub fn open_native_continuation(group_id: &str, session_id: &str, turn_id: &str) -> Result<(Self, RetryCheckpoint)> {
+    pub fn open_native_continuation(
+        group_id: &str,
+        session_id: &str,
+        turn_id: &str,
+    ) -> Result<(Self, RetryCheckpoint)> {
         let recorder = Self::open(&archive_dir(), group_id)?;
-        if !matches!(recorder.history.state, SessionState::Running | SessionState::Paused)
-            || recorder.history.last_native.as_ref().is_none_or(|session| {
-                session.session_id != session_id || session.turn_id != turn_id
-            })
+        if !matches!(
+            recorder.history.state,
+            SessionState::Running | SessionState::Paused
+        ) || recorder
+            .history
+            .last_native
+            .as_ref()
+            .is_none_or(|session| session.session_id != session_id || session.turn_id != turn_id)
         {
             bail!("没有可交还的原生会话存档");
         }
-        let checkpoint = recorder.history.native_continuation.clone().context("存档里没有待交还答复")?;
+        let checkpoint = recorder
+            .history
+            .native_continuation
+            .clone()
+            .context("存档里没有待交还答复")?;
         Ok((recorder, *checkpoint))
     }
 
@@ -271,9 +398,12 @@ impl Recorder {
         lock.try_lock()
             .context("无法锁定会话存档，可能有另一个窗口正在运行这个群")?;
 
-        let history = read(&path, group_id)?.unwrap_or_else(|| History::empty(group_id));
+        let mut db = crate::storage::open(dir)?;
+        let history =
+            store::read(&mut db, &path, group_id)?.unwrap_or_else(|| History::empty(group_id));
         Ok(Self {
-            path,
+            db,
+            saved: history.messages.len(),
             history,
             _lock: lock,
             warned: false,
@@ -284,6 +414,29 @@ impl Recorder {
         match event {
             GroupEvent::State { state, retry, .. } => {
                 self.history.state = *state;
+                if matches!(state, SessionState::Done | SessionState::Stopped) {
+                    self.history.batch_pending = false;
+                    self.history.job = None;
+                }
+                if let Some(task) = &mut self.history.serial
+                    && task.state == ParallelState::Running
+                    && matches!(
+                        state,
+                        SessionState::Error | SessionState::WaitingDecision | SessionState::Stopped
+                    )
+                {
+                    task.state = if *state == SessionState::Stopped {
+                        ParallelState::Cancelled
+                    } else {
+                        ParallelState::Failed
+                    };
+                    task.detail = self
+                        .history
+                        .messages
+                        .last()
+                        .filter(|m| m.error)
+                        .map(|m| m.text.clone());
+                }
                 if !matches!(state, SessionState::Running | SessionState::Paused) {
                     self.history.retry = retry.clone();
                     self.history.native_continuation = None;
@@ -298,8 +451,23 @@ impl Recorder {
                 error,
                 ..
             } => {
-                // Commit the reply and retire its recovery point in one archive replacement.
+                // Commit the reply, task result and checkpoint retirement in one transaction.
                 if agent.is_some() {
+                    let task = if self.history.batch_pending {
+                        self.history
+                            .tasks
+                            .iter_mut()
+                            .find(|t| t.member == *from && t.state == ParallelState::Running)
+                    } else {
+                        self.history.serial.as_mut()
+                    };
+                    if let Some(task) = task {
+                        task.state = ParallelState::Succeeded;
+                        task.output_seq = Some(self.history.messages.len());
+                        if self.history.batch_pending {
+                            task.reply = Some(text.clone());
+                        }
+                    }
                     self.history.retry = None;
                     self.history.native_continuation = None;
                 }
@@ -336,9 +504,41 @@ impl Recorder {
                 round,
                 call,
                 reason,
+                attempt,
                 ..
             } => {
-                if *reason == "thinking" && let Some(retry) = &mut self.history.retry {
+                if let Some((checkpoint, log, retry)) = attempt {
+                    self.history.batch_pending = false;
+                    self.history.retry = Some(checkpoint.clone());
+                    let previous = self
+                        .history
+                        .serial
+                        .take()
+                        .filter(|t| *retry && t.state != ParallelState::Succeeded);
+                    let id = previous
+                        .as_ref()
+                        .map(|t| t.id.clone())
+                        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+                    self.history.serial = Some(ParallelTask {
+                        id,
+                        member: from.label().into(),
+                        task: self
+                            .history
+                            .job
+                            .as_ref()
+                            .map(|j| j.task.clone())
+                            .unwrap_or_default(),
+                        state: ParallelState::Running,
+                        detail: None,
+                        attempt: previous.map_or(1, |t| t.attempt + 1),
+                        log: Some(log.clone()),
+                        reply: None,
+                        output_seq: None,
+                    });
+                }
+                if *reason == "thinking"
+                    && let Some(retry) = &mut self.history.retry
+                {
                     retry.reserve_attempt(*call);
                 }
                 self.history.turn = Some(Turn {
@@ -349,13 +549,28 @@ impl Recorder {
                     reason: (*reason).into(),
                 });
             }
-            GroupEvent::Native { session, continuation, .. } => {
+            GroupEvent::Native {
+                session,
+                continuation,
+                ..
+            } => {
                 if let Some(session) = session {
                     self.history.last_native = Some(session.clone());
                     self.history.native_continuation = continuation.clone();
                 }
             }
-            GroupEvent::Agent { .. } | GroupEvent::Board { .. } | GroupEvent::Parallel { .. } => return None,
+            GroupEvent::Parallel { tasks, calls, .. } => {
+                self.history.usage.calls = *calls;
+                let previous = std::mem::replace(&mut self.history.tasks, tasks.clone());
+                for task in &mut self.history.tasks {
+                    task.output_seq = previous
+                        .iter()
+                        .find(|t| t.id == task.id)
+                        .and_then(|t| t.output_seq);
+                }
+                self.history.batch_pending = true;
+            }
+            GroupEvent::Agent { .. } | GroupEvent::Board { .. } => return None,
         }
         if let Err(e) = self.save() {
             if !self.warned {
@@ -370,13 +585,14 @@ impl Recorder {
         &self.history.group_id
     }
 
-    fn save(&self) -> Result<()> {
-        let tmp = self.path.with_extension("tmp");
-        let mut file = BufWriter::new(File::create(&tmp).context("无法创建会话临时存档")?);
-        serde_json::to_writer(&mut file, &self.history).context("无法写入会话临时存档")?;
-        file.flush().context("无法刷新会话临时存档")?;
-        drop(file);
-        fs::rename(tmp, &self.path).context("无法替换会话存档")?;
+    pub fn saved_latest(&self) -> bool {
+        !self.warned
+    }
+
+    fn save(&mut self) -> Result<()> {
+        store::save(&mut self.db, &self.history, self.saved)?;
+        self.saved = self.history.messages.len();
+        self.warned = false;
         Ok(())
     }
 }
@@ -468,21 +684,39 @@ mod tests {
         recorder.history.retry = Some(serde_json::from_value(data.clone()).unwrap());
         recorder.begin_retry().unwrap();
         recorder.record(&GroupEvent::State {
-            group_id: "g".into(), state: SessionState::Running, can_retry: false, retry: None,
+            group_id: "g".into(),
+            state: SessionState::Running,
+            can_retry: false,
+            retry: None,
         });
-        let reload = || read(&archive_path(&dir, "g"), "g").unwrap().unwrap();
+        let reload = || {
+            store::read(
+                &mut crate::storage::open(&dir).unwrap(),
+                &archive_path(&dir, "g"),
+                "g",
+            )
+            .unwrap()
+            .unwrap()
+        };
         assert!(reload().has_interrupted_retry());
         data["call"]["completed_reply"] = serde_json::json!("@done OK");
         recorder.history.native_continuation = Some(serde_json::from_value(data).unwrap());
         recorder.begin_native_continuation().unwrap();
         recorder.record(&GroupEvent::Native {
-            group_id: "g".into(), session: None, continuation: None,
+            group_id: "g".into(),
+            session: None,
+            continuation: None,
         });
         assert!(reload().native_continuation.is_some());
         assert!(!reload().has_interrupted_retry());
         recorder.record(&GroupEvent::Message {
-            group_id: "g".into(), from: "Codex".into(), agent: Some(AgentKind::Codex),
-            role: Some("leader"), text: "@done OK".into(), meta: None, error: false,
+            group_id: "g".into(),
+            from: "Codex".into(),
+            agent: Some(AgentKind::Codex),
+            role: Some("leader"),
+            text: "@done OK".into(),
+            meta: None,
+            error: false,
         });
         let saved = reload();
         assert!(saved.retry.is_none() && saved.native_continuation.is_none());

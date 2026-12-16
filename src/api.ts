@@ -65,6 +65,10 @@ export function retryChat(request: ChatRetry): Promise<void> {
   return invoke<void>("retry_chat", { request });
 }
 
+export function resumeBatch(request: ChatRetry, taskId: string): Promise<void> {
+  return invoke<void>("resume_batch", { request, taskId });
+}
+
 export function retryParallelTask(groupId: string, taskId: string): Promise<void> {
   return invoke<void>("retry_parallel_task", { groupId, taskId });
 }

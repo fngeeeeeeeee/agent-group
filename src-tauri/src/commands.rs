@@ -138,6 +138,16 @@ pub async fn retry_chat(
 }
 
 #[tauri::command]
+pub fn resume_batch(
+    app: AppHandle,
+    sessions: State<'_, Sessions>,
+    request: ChatRetry,
+    task_id: String,
+) -> Result<(), String> {
+    orchestrator::resume_batch(app, sessions.inner().clone(), request, task_id)
+}
+
+#[tauri::command]
 pub fn retry_parallel_task(sessions: State<'_, Sessions>, group_id: String, task_id: String) -> Result<(), String> {
     sessions.retry_parallel(&group_id, &task_id)
 }

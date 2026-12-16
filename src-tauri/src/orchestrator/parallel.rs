@@ -5,23 +5,28 @@ use futures_util::{StreamExt, stream::FuturesUnordered};
 
 use super::*;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ParallelState {
     Queued,
+    Unconfirmed,
     Running,
     Succeeded,
     Failed,
     Cancelled,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ParallelTask {
-    id: String,
-    member: String,
-    task: String,
-    state: ParallelState,
-    detail: Option<String>,
+    pub(crate) id: String,
+    pub(crate) member: String,
+    pub(crate) task: String,
+    pub(crate) state: ParallelState,
+    pub(crate) detail: Option<String>,
+    pub(crate) attempt: u32,
+    pub(crate) log: Option<String>,
+    pub(crate) reply: Option<String>,
+    pub(crate) output_seq: Option<usize>,
 }
 
 #[derive(Deserialize)]
@@ -34,7 +39,6 @@ struct Assignment {
 pub(super) struct Work<'a> {
     member: &'a MemberSpec,
     task: ParallelTask,
-    reply: Option<String>,
 }
 
 #[derive(Default)]
@@ -101,16 +105,20 @@ pub(super) fn parse_plan<'a>(
                 task: item.task.trim().into(),
                 state: ParallelState::Queued,
                 detail: None,
+                attempt: 0,
+                log: None,
+                reply: None,
+                output_seq: None,
             },
-            reply: None,
         });
     }
     Ok(work)
 }
 
-fn publish(sink: &Sink, group_id: &str, work: &[Work<'_>]) {
+fn publish(sink: &Sink, group_id: &str, work: &[Work<'_>], calls: u32) {
     sink.emit(GroupEvent::Parallel {
         group_id: group_id.into(),
+        calls,
         tasks: work.iter().map(|item| item.task.clone()).collect(),
     });
 }
@@ -138,6 +146,41 @@ async fn run_member(
     read_headless_reply(&*adapter, &out, &req)
 }
 
+pub(super) fn restore<'a>(
+    job: &'a ChatStart,
+    tasks: Vec<ParallelTask>,
+    selected: &str,
+) -> Result<Vec<Work<'a>>, String> {
+    let summary = tasks
+        .iter()
+        .all(|t| t.state == ParallelState::Succeeded && t.reply.is_some());
+    if tasks.is_empty()
+        || (selected.is_empty() && !summary)
+        || (!selected.is_empty()
+            && !tasks.iter().any(|t| {
+                t.id == selected
+                    && matches!(t.state, ParallelState::Failed | ParallelState::Unconfirmed)
+            }))
+    {
+        return Err("只能手动执行未完成的任务，或在全部成功后继续汇总".into());
+    }
+    tasks
+        .into_iter()
+        .map(|mut task| {
+            let member = job
+                .members
+                .iter()
+                .find(|m| !m.is_leader && m.name == task.member)
+                .ok_or("找不到原批次成员")?;
+            if task.id == selected {
+                task.state = ParallelState::Queued;
+                task.reply = None;
+            }
+            Ok(Work { member, task })
+        })
+        .collect()
+}
+
 pub(super) async fn run(
     sink: &Sink,
     job: &ChatStart,
@@ -150,8 +193,12 @@ pub(super) async fn run(
 ) -> Option<String> {
     let gid = &job.group_id;
     let duration = Duration::from_secs(job.max_duration_secs);
-    publish(sink, gid, &work);
-    let mut next: Vec<_> = (0..work.len()).collect();
+    publish(sink, gid, &work, *calls);
+    let mut next: Vec<_> = work
+        .iter()
+        .enumerate()
+        .filter_map(|(i, w)| (w.task.state == ParallelState::Queued).then_some(i))
+        .collect();
     loop {
         if handle.paused.load(Ordering::Relaxed) {
             set_state(sink, gid, SessionState::Paused);
@@ -169,7 +216,7 @@ pub(super) async fn run(
                     item.task.state = ParallelState::Cancelled;
                 }
             }
-            publish(sink, gid, &work);
+            publish(sink, gid, &work, *calls);
             say(sink, gid, "并行派活已停止。", false);
             return None;
         }
@@ -184,6 +231,8 @@ pub(super) async fn run(
             let member = item.member;
             let assignment = item.task.task.clone();
             let log = ws.new_run_log(&member.name);
+            item.task.attempt += 1;
+            item.task.log = Some(log.display().to_string());
             sink.emit(GroupEvent::Agent {
                 group_id: gid.clone(),
                 agent: member.cli,
@@ -195,7 +244,21 @@ pub(super) async fn run(
             });
             *calls += 1;
         }
-        publish(sink, gid, &work);
+        publish(sink, gid, &work, *calls);
+        // FuturesUnordered has not yet been polled, so no CLI has launched.
+        if !sink.saved_latest() {
+            for item in &work {
+                if item.task.state == ParallelState::Running {
+                    sink.emit(GroupEvent::Agent {
+                        group_id: gid.clone(),
+                        agent: item.member.cli,
+                        state: "idle",
+                    });
+                }
+            }
+            say(sink, gid, "保存并行调用记录失败，本批未派发。", true);
+            return None;
+        }
         sink.emit(GroupEvent::Usage {
             group_id: gid.clone(),
             rounds,
@@ -216,7 +279,7 @@ pub(super) async fn run(
                 match result {
                     Ok((answer, meta)) => {
                         item.task.state = ParallelState::Succeeded;
-                        item.reply = Some(answer.clone());
+                        item.task.reply = Some(answer.clone());
                         if let Err(error) = ws.append_message(&item.member.name, &answer) {
                             say(sink, gid, format!("写入群聊记录失败：{error}"), true);
                         }
@@ -236,7 +299,7 @@ pub(super) async fn run(
                     }
                 }
             }
-            publish(sink, gid, &work);
+            publish(sink, gid, &work, *calls);
         }
 
         sink.emit(GroupEvent::Usage {
@@ -249,11 +312,11 @@ pub(super) async fn run(
             say(sink, gid, "并行派活已终止。", false);
             return None;
         }
-        if work.iter().all(|item| item.reply.is_some()) {
+        if work.iter().all(|item| item.task.reply.is_some()) {
             return Some(
                 work.iter()
                     .filter_map(|item| {
-                        let reply = item.reply.as_deref()?;
+                        let reply = item.task.reply.as_deref()?;
                         Some(format!(
                             "【{}】{}\n{}",
                             item.task.member, item.task.task, reply
@@ -271,7 +334,12 @@ pub(super) async fn run(
         if let Ok(mut retry) = handle.parallel_retry.lock() {
             retry.allowed = work
                 .iter()
-                .filter(|item| item.task.state == ParallelState::Failed)
+                .filter(|item| {
+                    matches!(
+                        item.task.state,
+                        ParallelState::Failed | ParallelState::Unconfirmed
+                    )
+                })
                 .map(|item| item.task.id.clone())
                 .collect();
         }
