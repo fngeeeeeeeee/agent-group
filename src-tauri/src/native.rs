@@ -40,6 +40,7 @@ pub(crate) struct Terminal {
 }
 
 pub(crate) enum Client {
+    Harness,
     Terminal(Terminal),
     Console(u32),
 }
@@ -97,6 +98,9 @@ impl Control {
         // Spawn under the same lock used to release a reply. A fast completion
         // cannot route onward between opening the terminal and setting takeover.
         match &active.client {
+            Client::Harness => {
+                if !takeover { bail!("请在 DeepSeek Harness 侧栏打开对应的 Agent Group 会话"); }
+            }
             Client::Terminal(terminal) => {
                 crate::process::open_terminal(&terminal.command, terminal.secret.as_ref())?
             }
@@ -141,6 +145,19 @@ impl Control {
                 Phase::Running
             };
         }
+    }
+
+    pub fn harness_status(&self, label: String, running: bool) -> bool {
+        let Ok(mut state) = self.0.lock() else { return false };
+        let Some(active) = state.as_mut() else { return false };
+        active.view.label = Some(label);
+        if running {
+            active.completed = false;
+            active.reply = None;
+            active.handback = false;
+            active.view.phase = if active.taken { Phase::TakenOver } else { Phase::Running };
+        }
+        active.handback
     }
 
     pub fn completed(&self, reply: &str) {

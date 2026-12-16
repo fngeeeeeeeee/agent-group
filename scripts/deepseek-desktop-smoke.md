@@ -9,6 +9,16 @@ On Windows, run these commands from the repository root. Enable only on a truste
 3. For UI acceptance, send a no-tools text task in a DeepSeek-only group. Check that the matching Agent Group session appears while running and the group receives one final answer. Check the group's run log for the request, session and turn. On disconnect inspect the original session before retrying.
 4. To roll back, turn off 原生客户端接管 for CLI dispatch. Run `node scripts/deepseek-desktop-plugin.mjs disable` and quit Harness normally when idle to unload the plugin. To update the snapshot, disable then enable before reopening. Disabling removes only the managed configuration block and leaves the copied scripts on disk.
 
+## Desktop takeover (protocol 2)
+
+If the previous snapshot is enabled, disable it and enable the new snapshot before reopening Harness. The new client rejects old plugin versions before sending a task.
+
+1. During a running turn choose 接管并等待交还. Use the matching Agent Group session in Harness. Respond to approvals and questions there. The bridge never grants approval.
+2. Add a follow-up in the same desktop session. Check that the group holds the reply and only releases the newest answer once after 交还群聊. A queued prompt or changed turn invalidates the previous release.
+3. In a separate test, stop from the group and check the actual turn in Harness. A cancellation receipt acknowledges the request only. Also stop a separate turn in Harness and check that the group offers a manual retry without routing partial text.
+
+For offline protocol tests run `cargo test --offline --manifest-path src-tauri/Cargo.toml --lib native::dsh` with Node available. The Rust client connects to the actual plugin using a simulated host with no account access.
+
 ## Legacy standalone smoke command
 
 This opt-in desktop host plugin is not a replacement for the Agent Group CLI adapter. It opens no port, does not retrieve credentials, and does not change permissions or the default model.

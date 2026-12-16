@@ -105,11 +105,11 @@ export default function RunDock({ messages, resizeHandle, native, nativeArchived
             <span role="status">
               {native.label ?? AGENTS[native.agent].name}{native.phase !== "running" ? " · 已接管" : ""}
             </span>
-            {!nativeArchived && <Button label="查看客户端" variant="ghost" size="sm" onClick={() => onNativeAction("view")} />}
+            {!nativeArchived && native.agent !== "dsh" && <Button label="查看客户端" variant="ghost" size="sm" onClick={() => onNativeAction("view")} />}
           {nativeArchived && native.phase !== "ready" ? (
             <Button label="重新连接" variant="primary" size="sm" onClick={() => onNativeAction("handback")} />
           ) : native.phase === "running" ? (
-              <Button label="接管" variant="secondary" size="sm" onClick={() => onNativeAction("takeover")} />
+              <Button label={native.agent === "dsh" ? "接管并等待交还" : "接管"} variant="secondary" size="sm" onClick={() => onNativeAction("takeover")} />
             ) : (
               <Button label="交还群聊" variant="primary" size="sm" isDisabled={native.phase !== "ready"}
                 onClick={() => onNativeAction("handback")} />

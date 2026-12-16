@@ -4,7 +4,7 @@ import { createConnection, createServer } from 'node:net';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 import { randomUUID } from 'node:crypto';
-import { matchTurn, serve } from './deepseek-desktop-bridge.mjs';
+import { inspectTurn, matchTurn, serve } from './deepseek-desktop-bridge.mjs';
 
 function events(turn, rpcId, text, kind = 'completed') {
   return [
@@ -28,6 +28,56 @@ test('failed turn and final tool-only message never return a partial answer', ()
   const complete = events(1,'id','partial');
   complete.splice(3,0,{type:'assistant/message',data:{turn:1,message:{content:[{type:'tool'}]}}});
   assert.equal(matchTurn(complete,'id').status,'failed');
+});
+
+function inspect(log, command, state = {}, cancel = assert.fail) {
+  const controller = {state:async()=>state,cancel};
+  return inspectTurn(controller, {snapshotEvents:()=>log},
+    {sessionId:'sid',requestId:'ours'}, command, new AbortController().signal);
+}
+
+test('reports approval and question without making a permission decision', async () => {
+  const log = events(1,'ours','partial').slice(0,2);
+  for (const status of ['approval','question']) {
+    const result = await inspect(log,{action:'poll'}, {pendingInput:[status],running:true});
+    assert.deepEqual(result,{turn:1,status});
+  }
+  assert.equal((await inspect(log,{}, {pendingInput:[]})).status,'running');
+});
+
+test('in-turn steering requires takeover and replaces the earlier text', async () => {
+  const log = events(3,'ours','partial').slice(0,3);
+  log.push(...events(3,'steering','updated').slice(1));
+  assert.throws(()=>matchTurn(log,'ours'),/mixed/);
+  assert.deepEqual(await inspect(log,{taken:true}), {turn:3,status:'ready',text:'updated'});
+  log.splice(-2,1);
+  assert.equal((await inspect(log,{taken:true})).status,'failed');
+});
+
+test('queued desktop input blocks release and a stale handback cannot skip a turn',async()=>{
+  const log = events(1,'ours','first');
+  const command = {action:'release',turn:1,taken:true};
+  assert.equal((await inspect(log,command,{queue:[{placement:'queued'}]})).status,'running');
+  assert.equal((await inspect(log,command,{pendingInput:['approval']})).status,'approval');
+  log.push(...events(2,'follow','second'));
+  assert.deepEqual(await inspect(log,command),{turn:2,status:'ready',text:'second'});
+  assert.deepEqual(await inspect(log,{...command,turn:2}),{turn:2,status:'done',text:'second'});
+});
+
+test('stop cannot affect a later turn or finished session',async()=>{
+  const log = events(1,'ours','first');
+  const stop = {action:'stop',turn:1,taken:true};
+  assert.equal((await inspect(log,stop)).status,'unconfirmed');
+  log.push(...events(2,'follow','second').slice(0,2));
+  assert.equal((await inspect(log,stop,{running:true})).status,'unconfirmed');
+  assert.equal((await inspect(log,{...stop,taken:false},{running:true})).status,'unconfirmed');
+});
+
+test('stopped desktop turn returns no partial response',async()=>{
+  const log=events(1,'ours','partial','cancelled');
+  const result=await inspect(log,{taken:true});
+  assert.equal(result.status,'failed');
+  assert.equal(result.text,undefined);
 });
 
 async function fixture(t) {

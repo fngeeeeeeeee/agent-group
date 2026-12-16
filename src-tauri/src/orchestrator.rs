@@ -623,6 +623,18 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
         let log = ws.new_run_log(&current);
         let native_call = job.native_clients || recovered_claude.is_some();
         let mut submitted = false;
+        let announce = |session: Option<native::View>| {
+            let reply = handle.native.pending_reply();
+            let claude_resume = if reply.is_none() { handle.native.claude_resume() } else { None };
+            let continuation = (reply.is_some() || claude_resume.is_some()).then(|| Box::new(RetryCheckpoint {
+                job: job.clone(),
+                call: RetryCall {
+                    agent: kind, sender: sender.clone(), message: message.clone(), rounds,
+                    calls: call_number, elapsed: elapsed(), completed_reply: reply, claude_resume,
+                },
+            }));
+            sink.emit(GroupEvent::Native { group_id: gid.clone(), session, continuation });
+        };
         let result = if let Some(reply) = recovered_reply.take() {
             Ok((reply, "原生客户端 · 重启后交还".into()))
         } else if native_call && kind == AgentKind::Dsh {
@@ -632,8 +644,11 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
             }
             emit(&sink, GroupEvent::Agent { group_id: gid.clone(), agent: kind, state: "running" });
             let started = Instant::now();
-            native::dsh::run(&req, &log, &handle.cancel, &mut submitted).await
-                .map(|text| (text, format!("{:.1}s · DeepSeek Harness 桌面端", started.elapsed().as_secs_f64())))
+            let result = native::dsh::run(&req, &log, &handle.cancel, &mut submitted,
+                &handle.native, call_number, announce).await;
+            handle.native.clear();
+            sink.emit(GroupEvent::Native { group_id: gid.clone(), session: None, continuation: None });
+            result.map(|text| (text, format!("{:.1}s · DeepSeek Harness 桌面端", started.elapsed().as_secs_f64())))
         } else {
             let adapter = match agent::resolve_adapter(kind, spec.cli_path.as_deref()) {
                 Ok(a) => a,
@@ -662,18 +677,6 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
                 },
             );
             if native_call {
-                let announce = |session: Option<native::View>| {
-                    let reply = handle.native.pending_reply();
-                    let claude_resume = if reply.is_none() { handle.native.claude_resume() } else { None };
-                    let continuation = (reply.is_some() || claude_resume.is_some()).then(|| Box::new(RetryCheckpoint {
-                        job: job.clone(),
-                        call: RetryCall {
-                            agent: kind, sender: sender.clone(), message: message.clone(), rounds,
-                            calls: call_number, elapsed: elapsed(), completed_reply: reply, claude_resume,
-                        },
-                    }));
-                    sink.emit(GroupEvent::Native { group_id: gid.clone(), session, continuation });
-                };
                 let result = if let Some(source) = recovered_claude.take() {
                     native::claude::resume(&cmd.program, source, &req, &log, &handle.native, call_number,
                         &handle.cancel, announce).await
@@ -720,12 +723,15 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
         );
 
         if handle.cancel.load(Ordering::Relaxed) {
-            let notice = if kind == AgentKind::Dsh && native_call && submitted {
-                "群聊已停止等待。请在 DeepSeek Harness 核对并按需停止原回合。"
+            if kind == AgentKind::Dsh && native_call && submitted {
+                if let Err(err) = &result {
+                    say(&sink, &gid, format!("群聊已终止。{err:#}"), false);
+                } else {
+                    say(&sink, &gid, "群聊已终止，桌面回合已结束。", false);
+                }
             } else {
-                "会话已终止，已经写进工作区的文件都保留着。"
-            };
-            say(&sink, &gid, notice, false);
+                say(&sink, &gid, "会话已终止，已经写进工作区的文件都保留着。", false);
+            }
             set_state(&sink, &gid, SessionState::Stopped);
             return;
         }
