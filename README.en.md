@@ -15,15 +15,15 @@ sharing a task board and a working directory.
 [![Windows](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D4?logo=windows&logoColor=white)](#)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 
-[![Download Windows installer](https://img.shields.io/badge/Download-Windows%20x64%20installer-2ea44f?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/fngeeeeeeeee/agent-group/releases/download/v0.1.0/agent-group_0.1.0_x64-setup.exe)
-[![Release](https://img.shields.io/badge/Release-v0.1.0%20preview-7c8cff?style=for-the-badge)](https://github.com/fngeeeeeeeee/agent-group/releases/tag/v0.1.0)
+[![Download Windows installer](https://img.shields.io/badge/Download-Windows%20x64%20installer-2ea44f?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/fngeeeeeeeee/agent-group/releases/download/v0.1.1/agent-group_0.1.1_x64-setup.exe)
+[![Release](https://img.shields.io/badge/Release-v0.1.1%20preview-7c8cff?style=for-the-badge)](https://github.com/fngeeeeeeeee/agent-group/releases/tag/v0.1.1)
 
 <sub>English · [简体中文](./README.md)</sub>
 
 </div>
 
 > [!WARNING]
-> `v0.1.0` is a **pre-release**. The installer is **unsigned**, so Windows SmartScreen will
+> `v0.1.1` is a **pre-release**. The installer is **unsigned**, so Windows SmartScreen will
 > block it once (“More info → Run anyway”). Back up `%APPDATA%\agent-group` and your group
 > working directories before upgrading.
 
@@ -157,12 +157,12 @@ the run log, merge manually if needed, then click “采用主目录现状并汇
 
 ## Download and install
 
-**[⬇ Download the Windows x64 installer (v0.1.0 preview, ~3.5 MB)](https://github.com/fngeeeeeeeee/agent-group/releases/download/v0.1.0/agent-group_0.1.0_x64-setup.exe)**
+**[⬇ Download the Windows x64 installer (v0.1.1 preview, ~3.5 MB)](https://github.com/fngeeeeeeeee/agent-group/releases/download/v0.1.1/agent-group_0.1.1_x64-setup.exe)**
 
 | Item | Value |
 |---|---|
-| Installer | `agent-group_0.1.0_x64-setup.exe` (3,472,140 bytes) |
-| SHA-256 | `7046c40a759cf9ecbeb512cbf390879b630063ced8c25b5dc25b8ef736322675` |
+| Installer | `agent-group_0.1.1_x64-setup.exe` (3,475,050 bytes) |
+| SHA-256 | `6c49e1727b0f9d4dfaf0d1261e2fc36acc7fa31ffc2bee5635b909bddab15c7b` |
 | Platform | Windows 10 / 11 x64 |
 | Signing | Unsigned (SmartScreen will warn) |
 | Runtime | WebView2 (bundled on Windows 11; may need an install on Windows 10) |
@@ -244,7 +244,7 @@ npm install
 
 # NSIS installer (downloads the NSIS toolchain on first run)
 .\scripts\tauri.cmd build -- --bundles nsis
-# Output: src-tauri\target\release\bundle\nsis\agent-group_0.1.0_x64-setup.exe
+# Output: src-tauri\target\release\bundle\nsis\agent-group_0.1.1_x64-setup.exe
 ```
 
 `scripts\tauri.cmd` uses the current user's Rust environment (`CARGO_HOME` or
@@ -382,7 +382,7 @@ still need manual verification.
 | SQLite persistence | Transactional saves, item review after restart, manual batch resume | Done |
 | Native client takeover | Inspect / take over / hand back the same task in vendor clients | Integrated; tested with Codex and DeepSeek, Claude Code and Antigravity pending |
 | DeepSeek desktop dispatch | Harness plugin submit, approval hints, extra instructions, stop, per-turn hand-back | Backend flow passes; real sidebar UI verification pending |
-| Windows distribution | CLI discovery, account hints, empty-home onboarding, NSIS installer | Done; v0.1.0 pre-release published |
+| Windows distribution | CLI discovery, account hints, empty-home onboarding, NSIS installer | Done; v0.1.1 pre-release published |
 | Phase 5 wrap-up | Clean-machine install / upgrade / uninstall verification, code signing | Pending |
 | Further enhancements | Standalone task panel, error taxonomy, file diff preview, chat search, log cleanup | Pending |
 

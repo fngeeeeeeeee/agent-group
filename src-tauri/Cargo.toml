@@ -1,6 +1,6 @@
 [package]
 name = "agent-group"
-version = "0.1.0"
+version = "0.1.1"
 description = "A Windows desktop app that orchestrates local AI CLIs into a collaborative group chat"
 authors = ["fngeeeeeeeee"]
 edition = "2024"

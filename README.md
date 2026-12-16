@@ -14,15 +14,15 @@ Claude Code、Codex CLI、Antigravity、DeepSeek Harness 各自为战？
 [![Windows](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D4?logo=windows&logoColor=white)](#)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 
-[![Download Windows installer](https://img.shields.io/badge/Download-Windows%20x64%20installer-2ea44f?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/fngeeeeeeeee/agent-group/releases/download/v0.1.0/agent-group_0.1.0_x64-setup.exe)
-[![Release](https://img.shields.io/badge/Release-v0.1.0%20preview-7c8cff?style=for-the-badge)](https://github.com/fngeeeeeeeee/agent-group/releases/tag/v0.1.0)
+[![Download Windows installer](https://img.shields.io/badge/Download-Windows%20x64%20installer-2ea44f?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/fngeeeeeeeee/agent-group/releases/download/v0.1.1/agent-group_0.1.1_x64-setup.exe)
+[![Release](https://img.shields.io/badge/Release-v0.1.1%20preview-7c8cff?style=for-the-badge)](https://github.com/fngeeeeeeeee/agent-group/releases/tag/v0.1.1)
 
 <sub>[English](./README.en.md) · 简体中文</sub>
 
 </div>
 
 > [!WARNING]
-> `v0.1.0` 是**预发布版**。安装包**未签名**，Windows SmartScreen 会拦截一次（“更多信息 → 仍要运行”）。
+> `v0.1.1` 是**预发布版**。安装包**未签名**，Windows SmartScreen 会拦截一次（“更多信息 → 仍要运行”）。
 > 升级前请先备份 `%APPDATA%\agent-group` 与群工作目录。
 
 ---
@@ -151,12 +151,12 @@ sequenceDiagram
 
 ## 下载与安装
 
-**[⬇ 下载 Windows x64 安装包（v0.1.0 预发布版，约 3.5 MB）](https://github.com/fngeeeeeeeee/agent-group/releases/download/v0.1.0/agent-group_0.1.0_x64-setup.exe)**
+**[⬇ 下载 Windows x64 安装包（v0.1.1 预发布版，约 3.5 MB）](https://github.com/fngeeeeeeeee/agent-group/releases/download/v0.1.1/agent-group_0.1.1_x64-setup.exe)**
 
 | 项 | 值 |
 |---|---|
-| 安装包 | `agent-group_0.1.0_x64-setup.exe`（3,472,140 字节） |
-| SHA-256 | `7046c40a759cf9ecbeb512cbf390879b630063ced8c25b5dc25b8ef736322675` |
+| 安装包 | `agent-group_0.1.1_x64-setup.exe`（3,475,050 字节） |
+| SHA-256 | `6c49e1727b0f9d4dfaf0d1261e2fc36acc7fa31ffc2bee5635b909bddab15c7b` |
 | 平台 | Windows 10 / 11 x64 |
 | 签名 | 未签名（SmartScreen 会提示） |
 | 依赖 | WebView2（Win11 自带；Win10 可能需安装） |
@@ -221,7 +221,7 @@ npm install
 
 # 生成 NSIS 安装包（首次会联网下载 NSIS 工具链）
 .\scripts\tauri.cmd build -- --bundles nsis
-# 产物：src-tauri\target\release\bundle\nsis\agent-group_0.1.0_x64-setup.exe
+# 产物：src-tauri\target\release\bundle\nsis\agent-group_0.1.1_x64-setup.exe
 ```
 
 `scripts\tauri.cmd` 会沿用当前用户的 Rust 环境（`CARGO_HOME` 或 `%USERPROFILE%\.cargo\bin`），
@@ -349,7 +349,7 @@ cargo test                                     # Rust 测试
 | SQLite 存档 | 事务保存、重启按项核对、手动恢复并行批次 | 已完成 |
 | 原生客户端接管 | 官方客户端查看 / 接管 / 交还同一任务 | 已接入；Codex、DeepSeek 有实测，Claude Code、Antigravity 待验收 |
 | DeepSeek 桌面派发 | Harness 插件提交、审批提示、补充指令、停止、按回合交还 | 后台流程已通过；真实侧栏界面验收待做 |
-| Windows 分发 | CLI 自动发现、账号提示、空群首页引导、NSIS 安装包 | 已完成；v0.1.0 预发布版已发布 |
+| Windows 分发 | CLI 自动发现、账号提示、空群首页引导、NSIS 安装包 | 已完成；v0.1.1 预发布版已发布 |
 | Phase 5 收尾 | 干净机器安装 / 升级 / 卸载验收、代码签名 | 待办 |
 | 后续增强 | 独立任务面板、错误分类、文件差异预览、聊天搜索、日志清理 | 待办 |
 
