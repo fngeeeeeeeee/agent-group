@@ -56,7 +56,7 @@ fn markdown_import_survives_workspace_changes() {
 
 fn task(id: &str) -> ParallelTask {
     ParallelTask {
-        delivery: None,
+        delivery: None, started_ms: None, elapsed_ms: None, previous_dirs: vec![],
         id: id.into(),
         member: id.into(),
         task: "审阅".into(),

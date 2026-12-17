@@ -130,9 +130,15 @@ export type NativeSession = {
 
 // 桌面版从会话存档恢复消息和会话状态，从工作区读取任务板。
 export type ParallelTask = {
+  attempt: number;
+  started_ms?: number | null;
+  elapsed_ms?: number | null;
+  log?: string | null;
+  reply?: string | null;
   delivery?: {
     directory: string;
     git: boolean;
+    changes: { path: string; before: string | null; after: string | null }[];
     applied: string[];
     conflicts: string[];
     reviewed: boolean;

@@ -85,6 +85,7 @@ recovery.
 - **Three-column workspace**: groups / conversation / task board, with a run log at the bottom.
   Column widths, run-log height and theme are remembered.
 - **Task board** tracks progress by task item; run limits can be expanded at the bottom.
+- **Task Center** (source build, not included in the v0.1.1 installer) shows assignments, elapsed time and logs by attempt. Stop one parallel task and retry it manually after the others finish. Logs may contain sensitive data.
 - **Run log** offers pause, resume, stop and retry; parallel batches can be reviewed item by
   item; native client takeover, hand-back and conflict confirmation live here too. Clicking a
   past call scrolls to its message.
@@ -161,8 +162,7 @@ and are never interpolated into the command line**, avoiding escaping issues and
 **Parallel batches**: each attempt gets its own directory (a detached `git worktree` for Git
 projects, a copy for other folders). When everyone finishes, the orchestrator compares SHA-256
 and Git state to decide what can merge automatically. On a path conflict, a deletion, or an
-existing uncommitted change in the main directory it **pauses the summary**; review in the run
-log, merge manually if needed, then click “采用主目录现状并汇总”.
+existing uncommitted change in the main directory it **pauses the summary**. Compare files in “任务中心”. Keep the main copy by default, merge manually or confirm a member version. Each confirmed change takes effect immediately, including deletions. Existing files are backed up under the group’s `review-backups/` directory. Click “按主目录现状汇总” after reviewing the batch.
 
 ---
 
@@ -283,8 +283,7 @@ npm install
 > the old files stay for manual review and each group gets its own directory.
 
 Git worktrees for parallel attempts live under
-`%USERPROFILE%\.codex\worktrees\<random id>\<repo name>`. Member copies and worktrees are
-currently kept — watch disk usage and clean up manually.
+`%USERPROFILE%\.codex\worktrees\<random id>\<repo name>`. After a run, “任务中心 → 磁盘清理” lists the group’s logs, diff caches, copies and worktrees by size. Save unmerged work before confirming permanent deletion. Cleanup may remove historical logs and previews. Conflict backups are kept.
 
 **Application data:**
 

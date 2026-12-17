@@ -105,6 +105,7 @@ pub fn run() {
             commands::load_group_history,
             commands::start_chat,
             commands::retry_chat,
+            commands::task_center,
             commands::retry_parallel_task,
             commands::resume_batch,
             commands::pause_chat,

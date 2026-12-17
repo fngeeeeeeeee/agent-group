@@ -264,6 +264,15 @@ pub struct Recorder {
 }
 
 impl Recorder {
+    pub(crate) fn cleanup_guard(group_id: &str) -> Result<Self> {
+        let recorder = Self::open(&archive_dir(), group_id)?;
+        let h = &recorder.history;
+        anyhow::ensure!(!h.has_batch() && h.retry.is_none() && h.native_continuation.is_none()
+            && !matches!(h.state, SessionState::Running | SessionState::Paused | SessionState::WaitingDecision),
+            "有运行中或待恢复的会话，请先完成或结束任务");
+        Ok(recorder)
+    }
+
     pub fn start(group_id: &str, workspace: &Workspace, job: &ChatStart) -> Result<Self> {
         let mut recorder = Self::open(&archive_dir(), group_id)?;
         let history = &mut recorder.history;
@@ -425,6 +434,7 @@ impl Recorder {
                         SessionState::Error | SessionState::WaitingDecision | SessionState::Stopped
                     )
                 {
+                    task.elapsed_ms = task.started_ms.map(|ms| (Local::now().timestamp_millis() - ms).max(0));
                     task.state = if *state == SessionState::Stopped {
                         ParallelState::Cancelled
                     } else {
@@ -462,6 +472,9 @@ impl Recorder {
                         self.history.serial.as_mut()
                     };
                     if let Some(task) = task {
+                        if task.elapsed_ms.is_none() {
+                            task.elapsed_ms = task.started_ms.map(|ms| (Local::now().timestamp_millis() - ms).max(0));
+                        }
                         task.state = ParallelState::Succeeded;
                         task.output_seq = Some(self.history.messages.len());
                         if self.history.batch_pending {
@@ -521,14 +534,12 @@ impl Recorder {
                         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
                     self.history.serial = Some(ParallelTask {
                         delivery: None,
+                        started_ms: Some(Local::now().timestamp_millis()),
+                        elapsed_ms: None,
+                        previous_dirs: vec![],
                         id,
                         member: from.label().into(),
-                        task: self
-                            .history
-                            .job
-                            .as_ref()
-                            .map(|j| j.task.clone())
-                            .unwrap_or_default(),
+                        task: checkpoint.assignment().to_owned(),
                         state: ParallelState::Running,
                         detail: None,
                         attempt: previous.map_or(1, |t| t.attempt + 1),

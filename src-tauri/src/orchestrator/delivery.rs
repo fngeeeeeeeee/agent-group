@@ -15,6 +15,8 @@ use uuid::Uuid;
 #[cfg(test)]
 mod tests;
 
+pub(crate) mod management;
+
 type Index = BTreeMap<PathBuf, String>;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Change {
@@ -142,19 +144,25 @@ fn git(root: &Path) -> Command {
     cmd
 }
 
+fn worktree_base(repo: &Path) -> Result<PathBuf> {
+    #[cfg(not(test))]
+    let home = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .context("无法定位用户目录")?;
+    #[cfg(not(test))]
+    let _ = repo;
+    #[cfg(test)]
+    let home = repo.parent().context("缺少测试目录")?.as_os_str();
+    Ok(PathBuf::from(home).join(".codex/worktrees"))
+}
+
 pub(super) fn prepare(root: &Path, group_dir: &Path) -> Result<Prepared> {
     let git_root = root
         .ancestors()
         .find(|p| p.join(".git").symlink_metadata().is_ok());
     let id = Uuid::new_v4().to_string();
     let (directory, before) = if let Some(repo) = git_root {
-        #[cfg(not(test))]
-        let home = std::env::var_os("USERPROFILE")
-            .or_else(|| std::env::var_os("HOME"))
-            .context("无法定位用户目录")?;
-        #[cfg(test)]
-        let home = repo.parent().context("缺少测试目录")?.as_os_str();
-        let parent = PathBuf::from(home).join(".codex/worktrees").join(&id);
+        let parent = worktree_base(repo)?.join(&id);
         let tree = parent.join(repo.file_name().context("Git 仓库缺少目录名")?);
         fs::create_dir_all(&parent)?;
         let out = git(repo)
@@ -261,7 +269,7 @@ fn check(root: &Path, rel: &Path) -> Result<PathBuf> {
     Ok(p)
 }
 
-fn apply(root: &Path, d: &Delivery, c: &Change) -> Result<()> {
+fn apply_checked(root: &Path, d: &Delivery, c: &Change, automatic: bool) -> Result<()> {
     let expected = c.after.as_ref().context("删除需人工确认")?;
     let source = check(&d.directory, &c.path)?;
     let dest = check(root, &c.path)?;
@@ -274,7 +282,7 @@ fn apply(root: &Path, d: &Delivery, c: &Change) -> Result<()> {
         return Ok(());
     }
     ensure!(current == c.before, "主目录已有不同内容");
-    if d.git {
+    if d.git && automatic {
         let status = git(root)
             .args([
                 "--literal-pathspecs",
@@ -337,7 +345,7 @@ pub(super) fn merge(root: &Path, mut deliveries: Vec<Delivery>) -> Result<Vec<De
             {
                 d.conflicts
                     .push(format!("{} · 多项任务修改同一路径", path.display()));
-            } else if let Err(e) = apply(root, d, change) {
+            } else if let Err(e) = apply_checked(root, d, change, true) {
                 d.conflicts.push(format!("{} · {e}", path.display()));
             } else {
                 d.applied.push(path.display().to_string());

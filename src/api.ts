@@ -125,3 +125,7 @@ export function runOnce(o: {
     timeoutSecs: o.timeoutSecs,
   });
 }
+
+export function taskCenter<T>(groupId: string, action: { kind: string; [key: string]: unknown }): Promise<T> {
+  return invoke<T>("task_center", { groupId, action });
+}

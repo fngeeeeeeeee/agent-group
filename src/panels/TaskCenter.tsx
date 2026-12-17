@@ -1,0 +1,158 @@
+import { useEffect, useRef, useState } from "react";
+import { IS_TAURI, taskCenter } from "../api";
+import { AGENTS, workspaceLocked, type Group, type ParallelTask } from "../types";
+import { TASK_STATE } from "./RunDock";
+import TaskDiff from "./TaskDiff";
+import TaskStorage from "./TaskStorage";
+import "../styles/tasks.css";
+
+type Props = {
+  group: Group; initialId: string; onClose: () => void;
+  retry: (id: string) => void; stopGroup: () => void; retryGroup: () => void;
+};
+
+function failureHint(task: ParallelTask) {
+  if (task.state === "unconfirmed") return "上次运行中断，请先核对已有结果，避免重复执行。";
+  if (task.state !== "failed") return null;
+  const reason = task.detail?.split("日志：")[0] ?? "";
+  if (/model_not_found|unsupported model|模型不可用/i.test(reason)) return "模型不可用，请检查账号支持的模型。";
+  if (/unauthorized|login|登录|401|鉴权/i.test(reason)) return "登录异常，请检查本机客户端账号。";
+  if (/quota|rate.limit|429|额度/i.test(reason)) return "调用受限，请检查额度或稍后手动重试。";
+  if (/超时|timeout|timed out/i.test(reason)) return "运行超时，请核对时长限制和任务进度。";
+  if (/准备独立目录失败|权限|permission denied/i.test(reason)) return "目录或权限异常，请检查工作目录和写入权限。";
+  if (/找不到|未安装|not found/i.test(reason)) return "路径异常，请检查本机 CLI 路径。";
+  return "调用失败，请查看错误详情和本次日志。";
+}
+
+function duration(t: ParallelTask, now: number) {
+  const ms = t.elapsed_ms ?? (t.started_ms && t.state === "running" ? now - t.started_ms : null);
+  if (ms == null) return "—";
+  const secs = Math.max(0, Math.floor(ms/1000));
+  return secs < 60 ? secs + " 秒" : Math.floor(secs/60) + " 分 " + secs%60 + " 秒";
+}
+
+function TaskLog({gid,task}: {gid:string;task:ParallelTask}) {
+  const [attempt, choose] = useState(task.attempt);
+  const [content, setContent] = useState("");
+  const [version, reload] = useState(0);
+  useEffect(()=>{
+    let active = true;
+    setContent("正在读取…");
+    taskCenter<{text:string;truncated:boolean}>(gid,{kind:"log",id:task.id,attempt})
+      .then(r=>{if (active) setContent((r.truncated ? "仅显示末尾 64 KiB\n" : "") + (r.text || "暂无内容"));})
+      .catch(e=>{if (active) setContent(String(e));});
+    return ()=>{active=false;};
+  },[gid,task.id,attempt,version]);
+  return <section>
+    <div className="tc-row">
+      <select value={attempt} aria-label="日志调用次数" onChange={e=>choose(Number(e.target.value))}>
+        {Array.from({length:task.attempt},(_,i)=><option key={i} value={i+1}>第 {i+1} 次调用</option>)}
+      </select>
+      <button onClick={()=>reload(v=>v+1)}>刷新日志</button>
+    </div>
+    <p>本地日志可能包含敏感信息，请谨慎分享。</p>
+    <pre>{content}</pre>
+  </section>;
+}
+
+export default function TaskCenter({group,initialId,onClose,retry,stopGroup,retryGroup}: Props) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [disk,setDisk] = useState(false);
+  const [selected,select] = useState(initialId);
+  const [history,setHistory] = useState<ParallelTask[]>([]);
+  const [now,setNow] = useState(Date.now);
+  const [error,setError] = useState("");
+  const [version,reload] = useState(0);
+  const [log,setLog] = useState(false);
+  const gid = group.id;
+  const live = group.parallelTasks ?? [];
+  const active = group.session === "running" || group.session === "paused";
+  useEffect(()=>{ dialog.current?.showModal(); },[]);
+  useEffect(()=>{
+    if (!active) return;
+    const timer = setInterval(()=>setNow(Date.now()),1000);
+    return ()=>clearInterval(timer);
+  },[active]);
+  useEffect(()=>{
+    if (!IS_TAURI || disk) return;
+    let valid = true;
+    taskCenter<ParallelTask[]>(gid,{kind:"tasks"}).then(rows=>{if(valid) setHistory(rows);})
+      .catch(e=>{if(valid) setError(String(e));});
+    return ()=>{valid=false;};
+  },[disk,gid,group.session,group.turn,group.parallelTasks,group.messages.length,version]);
+  const tasks = [...live, ...history.filter(t=>!live.some(l=>l.id===t.id))];
+  const task = tasks.find(t=>t.id===selected) ?? tasks[0];
+  const parallel = live.some(t=>t.id===task?.id);
+  const pending = group.session === "waiting_decision" && !group.canRetry;
+  const review = pending && live.every(t=>t.state==="succeeded") &&
+    live.find(t=>t.delivery?.conflicts.length && !t.delivery.reviewed);
+  const resume = pending && live.length > 0 && live.every(t=>t.state==="succeeded");
+  const refresh = ()=>reload(v=>v+1);
+  const retryable = task && ["failed","unconfirmed","cancelled"].includes(task.state);
+  async function stop(t:ParallelTask) {
+    try { await taskCenter(gid,{kind:"stop",id:t.id,attempt:t.attempt}); }
+    catch(e) { setError(String(e)); }
+  }
+  return <dialog className="tc" aria-label="任务中心" ref={dialog} onCancel={onClose}>
+    <div className="tc-head">
+      <strong>任务中心</strong><span>{group.name}</span>
+      <button aria-pressed={!disk} onClick={()=>setDisk(false)}>任务记录</button>
+      <button aria-pressed={disk} disabled={!IS_TAURI} onClick={()=>setDisk(true)}>磁盘清理</button>
+      <button onClick={onClose} aria-label="关闭任务中心">关闭</button>
+    </div>
+    {disk ? <TaskStorage gid={gid} locked={workspaceLocked(group)} /> :
+      <div className="tc-grid">
+        <aside>
+          <div className="tc-row">
+            {live.length ? "并行完成 " + live.filter(t=>t.state==="succeeded").length + " / " + live.length : "最近任务"}
+            <button onClick={()=>{setError("");refresh();}}>刷新</button>
+          </div>
+          {tasks.map(t=><button key={t.id} className="tc-item" aria-pressed={task?.id===t.id}
+            onClick={()=>{select(t.id);setLog(false);setError("");}}>
+            <strong>{t.member}</strong> <span data-state={t.state}>{TASK_STATE[t.state]}</span>
+            <div>{t.task}</div>
+            <small>第 {t.attempt || 1} 次 · {duration(t,now)}
+              {t.delivery?.conflicts.length && !t.delivery.reviewed ? " · 有冲突" : ""}
+            </small>
+          </button>)}
+          <p>显示当前并行批次及最近 100 条任务</p>
+        </aside>
+        <article key={task?.id + "-" + task?.attempt}>
+          {group.native && <p role="status">{group.native.label ?? AGENTS[group.native.agent].name} · {
+            group.native.phase === "running" ? "运行中，审批请在原生客户端处理" :
+            group.native.phase === "ready" ? "已完成，可在运行记录交还群聊" : "已接管，等待客户端完成"
+          }</p>}
+          {error && <p role="alert">{error}</p>}
+          {!task ? <p>{IS_TAURI ? "暂无任务记录。" : "请在桌面版查看本地任务。"}</p> : <>
+            <div className="tc-row">
+              <strong>{task.member}</strong><span data-state={task.state}>{TASK_STATE[task.state]}</span>
+              {duration(task,now)}
+              {task.started_ms && new Date(task.started_ms).toLocaleString()}
+              {parallel && active && task.state==="running" &&
+                <button className="tc-danger" onClick={()=>stop(task)}>仅停止此任务</button>}
+              {parallel && retryable && pending && !review &&
+                <button onClick={()=>retry(task.id)}>仅重试此任务</button>}
+              {IS_TAURI && !!task.attempt && <button onClick={()=>setLog(!log)}>{log ? "返回详情" : "查看日志"}</button>}
+            </div>
+            <div className="tc-goal">{task.task}</div>
+            {failureHint(task) && <div className="tc-warning">{failureHint(task)}</div>}
+            {task.detail && <details><summary>查看详情</summary><pre>{task.detail}</pre></details>}
+            {parallel && active && retryable && <p>其余成员结束后可手动重试。</p>}
+            {log ? <TaskLog gid={gid} task={task}/> : <>
+              {task.reply && <details><summary>成员回复</summary><pre>{task.reply}</pre></details>}
+              {task.delivery?.conflicts.map(s=><p key={s}>{s}</p>)}
+              {!!task.delivery?.changes?.length && <TaskDiff gid={gid} task={task} review={parallel && !!review} refresh={refresh}/>}
+            </>}
+          </>}
+        </article>
+        {(resume || group.canRetry || (active && !live.some(t=>t.state==="running"))) &&
+          <footer>
+            {review ? <>请先核对各成员的冲突文件。未选择的文件保留主目录现状。
+              <button onClick={()=>retry("review:"+review.id)}>按主目录现状汇总</button></>
+            : resume ? <button onClick={()=>retry("")}>继续 Leader 汇总</button>
+            : group.canRetry ? <button onClick={retryGroup}>重试本群失败的调用</button>
+            : <button onClick={stopGroup}>停止整个群任务</button>}
+          </footer>}
+      </div>}
+  </dialog>;
+}

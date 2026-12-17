@@ -2,6 +2,7 @@ import { useThemeMode } from "../ui/ThemeRoot";
 import { IconBoard, IconMoon, IconSettings, IconSun } from "../ui/icons";
 
 type Props = {
+  onTasks?: () => void;
   detecting: boolean;
   ready: number;
   total: number;
@@ -12,6 +13,7 @@ type Props = {
 };
 
 export default function TopBar({
+  onTasks,
   detecting,
   ready,
   total,
@@ -36,6 +38,7 @@ export default function TopBar({
         <span className="brand-name">agent-group</span>
       </div>
       <div className="top-right">
+        <button className="chip" disabled={!onTasks} onClick={onTasks}>任务中心</button>
         <button className="chip" disabled={detecting} onClick={onDetect} title="重新检测 CLI 版本，不验证模型额度">
           <i className="dot" data-ready={ready > 0} />
           {detecting ? "检测中…" : total ? `CLI 就绪 ${ready} / ${total}` : "检测 CLI"}

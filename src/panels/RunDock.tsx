@@ -5,6 +5,7 @@ import { Avatar, agentKey } from "../ui/Avatar";
 import { AGENTS, type AgentKind, type Usage, type Limits, type ChatMessage, type NativeSession, type ParallelTask } from "../types";
 
 type Props = {
+  onTasks: (id: string) => void;
   messages: ChatMessage[];
   controls: ReactNode;
   usage?: Usage;
@@ -29,7 +30,7 @@ function readCollapsed(): boolean {
   }
 }
 
-const TASK_STATE: Record<ParallelTask["state"], string> = {
+export const TASK_STATE: Record<ParallelTask["state"], string> = {
   queued: "待执行",
   unconfirmed: "待核对",
   running: "运行中",
@@ -38,7 +39,7 @@ const TASK_STATE: Record<ParallelTask["state"], string> = {
   cancelled: "已取消",
 };
 
-export default function RunDock({ usage, limits, running, controls, messages, resizeHandle, native, nativeArchived, parallelTasks, canRetryParallel, onRetryParallel, onNativeAction }: Props) {
+export default function RunDock({ onTasks, usage, limits, running, controls, messages, resizeHandle, native, nativeArchived, parallelTasks, canRetryParallel, onRetryParallel, onNativeAction }: Props) {
   const [collapsed, setCollapsed] = useState<boolean>(readCollapsed);
   const review = parallelTasks?.find(t => t.delivery && !t.delivery.reviewed && t.delivery.conflicts.length > 0);
   const pendingReview = review?.id;
@@ -123,19 +124,20 @@ export default function RunDock({ usage, limits, running, controls, messages, re
               {task.detail && <details><summary>查看详情</summary><div>{task.detail}</div></details>}
               {task.delivery && (
                 <div className="ag-delivery">
+                  {!!task.delivery.changes?.length && <button className="chip" onClick={() => onTasks(task.id)}>查看差异</button>}
                   <div>{task.delivery.git ? "Git 工作树" : "独立目录"} · {task.delivery.directory}</div>
                   {task.delivery.applied.length > 0 && (
                     <details><summary>已合入 {task.delivery.applied.length} 个文件</summary>{task.delivery.applied.join("\n")}</details>
                   )}
                   {task.delivery.conflicts.length > 0 && (
                     <div className="ag-conflicts">
-                      {task.delivery.reviewed ? "已采用主目录版本" : "未自动合入"}{"\n"}
+                      {task.delivery.reviewed ? "已按主目录现状汇总" : "未自动合入"}{"\n"}
                       {task.delivery.conflicts.join("\n")}
                     </div>
                   )}
                 </div>
               )}
-              {(task.state === "failed" || task.state === "unconfirmed") && canRetryParallel && (
+              {(task.state === "cancelled" || task.state === "failed" || task.state === "unconfirmed") && canRetryParallel && (
                 <Button label={task.state === "unconfirmed" ? "已核对，重新执行" : `重试 ${task.member}`} variant="secondary" size="sm" onClick={() => onRetryParallel(task.id)} />
               )}
             </div>
@@ -143,7 +145,7 @@ export default function RunDock({ usage, limits, running, controls, messages, re
           {canRetryParallel && !!parallelTasks?.length && parallelTasks.every(task => task.state === "succeeded") && (
             review ? (
               <div className="ag-parallel-task">
-                <span>请比较上方成员目录和主目录，手动合并要保留的内容。确认后将采用主目录当前版本。</span>
+                <span>请点「查看差异」选择成员版本，或手动合并。确认后将采用主目录当前版本。</span>
                 <Button label="采用主目录现状并汇总" variant="primary" size="sm" onClick={() => onRetryParallel(`review:${review.id}`)} />
               </div>
             ) : <Button label="继续 Leader 汇总" variant="primary" size="sm" onClick={() => onRetryParallel("")} />

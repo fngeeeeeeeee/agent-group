@@ -10,6 +10,7 @@ import NoGroups from "./panels/NoGroups";
 import RunDock from "./panels/RunDock";
 import SessionBar from "./panels/SessionBar";
 import SettingsDialog from "./panels/SettingsDialog";
+import TaskCenter from "./panels/TaskCenter";
 import TopBar from "./panels/TopBar";
 import Transcript from "./panels/Transcript";
 import { KINDS } from "./types";
@@ -25,6 +26,7 @@ export default function App() {
   const [members, setMembers] = useState(false);
   const [settings, setSettings] = useState(false);
 
+  const [center, setCenter] = useState<string | null>(null);
   const a = g.active;
   const running = a?.session === "running" ? KINDS.filter(k => a.runtime[k] === "running") : [];
 
@@ -71,6 +73,7 @@ export default function App() {
       <Shell
         top={(boardVisible, toggleBoard) => (
           <TopBar
+            onTasks={a ? () => setCenter("") : undefined}
             detecting={g.detecting}
             ready={g.clis.filter(c => c.ok).length}
             total={g.clis.length}
@@ -152,6 +155,7 @@ export default function App() {
         }
         dock={(resizeHandle) => (
           <RunDock
+            onTasks={setCenter}
             messages={a?.messages ?? []}
             running={running}
             usage={a?.usage}
@@ -179,6 +183,11 @@ export default function App() {
         )}
       />
 
+      {a && center !== null && (
+        <TaskCenter key={a.id} group={a} initialId={center} onClose={() => setCenter(null)}
+          retry={id => g.retryParallel(a.id, id)} stopGroup={() => g.stop(a.id)}
+          retryGroup={() => void g.retry(a.id)} />
+      )}
       {creating && (
         <CreateGroupDialog
           clis={g.clis}

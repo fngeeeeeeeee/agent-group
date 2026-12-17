@@ -166,6 +166,13 @@ pub fn resume_batch(
 }
 
 #[tauri::command]
+pub async fn task_center(sessions: State<'_, Sessions>, group_id: String, action: orchestrator::management::Action) -> Result<serde_json::Value, String> {
+    let sessions = sessions.inner().clone();
+    tokio::task::spawn_blocking(move || orchestrator::management::execute(&sessions, &group_id, action))
+        .await.map_err(|e| e.to_string())?.map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
 pub fn retry_parallel_task(sessions: State<'_, Sessions>, group_id: String, task_id: String) -> Result<(), String> {
     sessions.retry_parallel(&group_id, &task_id)
 }

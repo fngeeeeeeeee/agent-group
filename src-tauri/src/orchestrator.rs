@@ -21,6 +21,7 @@ use crate::workspace::Workspace;
 
 mod parallel;
 mod delivery;
+pub(crate) use delivery::management;
 pub use parallel::{ParallelTask,ParallelState};
 
 pub const EVENT_NAME: &str = "agent-group:event";
@@ -85,6 +86,10 @@ struct RetryCall {
 }
 
 impl RetryCheckpoint {
+    pub(crate) fn assignment(&self) -> &str {
+        &self.call.message
+    }
+
     pub(crate) fn reserve_attempt(&mut self, call: u32) {
         self.call.calls = self.call.calls.max(call);
     }
@@ -227,8 +232,15 @@ impl Sessions {
         if let Ok(map) = self.inner.lock() {
             if let Some(h) = map.get(group_id) {
                 h.cancel.store(true, Ordering::Relaxed);
+                if let Ok(tasks) = h.parallel_retry.lock() { tasks.cancel_all(); }
             }
         }
+    }
+
+    pub fn stop_task(&self, group_id: &str, task_id: &str) -> Result<(), String> {
+        let handle = self.inner.lock().map_err(|_| "会话表不可用")?
+            .get(group_id).cloned().ok_or("该群没有运行中任务")?;
+        handle.parallel_retry.lock().map_err(|_| "任务状态不可用")?.cancel_one(task_id)
     }
 
     pub fn retry_parallel(&self, group_id: &str, task_id: &str) -> Result<(), String> {
@@ -1214,7 +1226,7 @@ mod tests {
             chat.workspace = root.display().to_string();
             let mut recorder = Recorder::start("g1", &ws, &chat).unwrap();
             let tasks = ["Left", "Right"].into_iter().map(|name| ParallelTask {
-                delivery: None,
+                delivery: None, started_ms: None, elapsed_ms: None, previous_dirs: vec![],
                 id: name.into(), member: name.into(), task: name.into(), state: ParallelState::Running,
                 attempt: 1, log: None, detail: None, reply: None, output_seq: None,
             }).collect();
@@ -1245,7 +1257,18 @@ mod tests {
     #[cfg(windows)]
     #[tokio::test]
     async fn parallel_tasks_overlap_and_only_failed_task_retries_before_summary() {
-        let root = scratch("parallel");
+        parallel_round(false).await;
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn stop_one_parallel_task_then_retry_only_that_attempt() {
+        parallel_round(true).await;
+    }
+
+    #[cfg(windows)]
+    async fn parallel_round(stop_right: bool) {
+        let root = scratch(if stop_right { "parallel-stop" } else { "parallel" });
         std::fs::write(root.join("shared.txt"), "original").unwrap();
         let mut members = vec![
             spec("Leader", AgentKind::Claude, true),
@@ -1281,6 +1304,9 @@ mod tests {
         ];
         for (member, (name, script)) in members.iter_mut().zip(scripts) {
             let path = root.join(name);
+            let script = if stop_right && name == "right.cmd" {
+                script.replace("exit /b 7", "powershell.exe -NoProfile -NonInteractive -Command \"Start-Sleep 12\"\r\nexit /b 7")
+            } else { script.to_owned() };
             std::fs::write(&path, script).unwrap();
             member.cli_path = Some(path.to_string_lossy().into_owned());
         }
@@ -1293,6 +1319,19 @@ mod tests {
         let sessions = Sessions::default();
         let handle = sessions.begin(&job.group_id).unwrap();
         let click_retry = async {
+            if stop_right {
+                tokio::time::timeout(Duration::from_secs(8), async {
+                    while !root.join("right-input.txt").exists() {
+                        tokio::time::sleep(Duration::from_millis(20)).await;
+                    }
+                }).await.unwrap();
+                let id = events_of(&sink).iter().rev().find_map(|event| match event {
+                    GroupEvent::Parallel { tasks, .. } => tasks.iter().find(|t| t.member=="Right").map(|t|t.id.clone()),
+                    _ => None,
+                }).unwrap();
+                assert!(sessions.stop_task(&job.group_id, &format!("{id}:2")).is_err());
+                sessions.stop_task(&job.group_id, &format!("{id}:1")).unwrap();
+            }
             let id = tokio::time::timeout(Duration::from_secs(12), async {
                 loop {
                     if let Some(id) = handle.parallel_retry.lock().unwrap().allowed_for_test() {
@@ -1339,10 +1378,16 @@ mod tests {
         let right = std::fs::read_to_string(root.join("right-input.txt")).unwrap();
         assert!(left.contains("review-a") && !left.contains("review-b"));
         assert!(right.contains("review-b") && !right.contains("review-a"));
+        if stop_right {
+            assert!(events_of(&sink).iter().any(|event| matches!(event,
+                GroupEvent::Parallel { tasks, .. } if tasks.iter().any(|t|t.member=="Right" && t.state==ParallelState::Cancelled)
+                    && tasks.iter().any(|t| t.member=="Left" && t.state==ParallelState::Succeeded))));
+        } else {
         assert!(std::fs::read_dir(Workspace::for_group(&root, "g1").unwrap().runs_dir()).unwrap().any(|entry| {
             entry.ok().and_then(|entry| std::fs::read_to_string(entry.path()).ok())
                 .is_some_and(|log| log.contains("exit: Some(7)"))
         }));
+        }
         let summary = std::fs::read_to_string(root.join("summary-input.txt")).unwrap();
         assert!(summary.find("left-result").unwrap() < summary.find("right-result").unwrap());
         assert!(events_of(&sink).iter().any(|event| matches!(event, GroupEvent::Usage { calls: 5, .. })));

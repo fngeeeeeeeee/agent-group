@@ -20,6 +20,12 @@ pub enum ParallelState {
 pub struct ParallelTask {
     #[serde(default)]
     pub(crate) delivery: Option<delivery::Delivery>,
+    #[serde(default)]
+    pub(crate) started_ms: Option<i64>,
+    #[serde(default)]
+    pub(crate) elapsed_ms: Option<i64>,
+    #[serde(default)]
+    pub(crate) previous_dirs: Vec<PathBuf>,
     pub(crate) id: String,
     pub(crate) member: String,
     pub(crate) task: String,
@@ -45,11 +51,30 @@ pub(super) struct Work<'a> {
 
 #[derive(Default)]
 pub(super) struct RetryChoice {
+    running: HashMap<String, Arc<AtomicBool>>,
     allowed: Vec<String>,
     selected: Option<String>,
 }
 
 impl RetryChoice {
+    pub(super) fn reviewing(&self, key: &str) -> bool {
+        self.allowed
+            .iter()
+            .any(|a| a == key && a.starts_with("review:"))
+    }
+    pub(super) fn cancel_all(&self) {
+        for token in self.running.values() {
+            token.store(true, Ordering::Relaxed);
+        }
+    }
+    pub(super) fn cancel_one(&self, id: &str) -> Result<(), String> {
+        let token = self.running.get(id).ok_or("该任务已结束或尚未开始")?;
+        if token.swap(true, Ordering::Relaxed) {
+            return Err("正在停止该任务".into());
+        }
+        Ok(())
+    }
+
     pub(super) fn choose(&mut self, id: &str) -> Result<(), String> {
         if !self.allowed.iter().any(|allowed| allowed == id) {
             return Err("这个任务当前无法重试".into());
@@ -103,6 +128,9 @@ pub(super) fn parse_plan<'a>(
             member,
             task: ParallelTask {
                 delivery: None,
+                started_ms: None,
+                elapsed_ms: None,
+                previous_dirs: vec![],
                 id: uuid::Uuid::new_v4().to_string(),
                 member: member.name.clone(),
                 task: item.task.trim().into(),
@@ -128,7 +156,7 @@ fn publish(sink: &Sink, group_id: &str, work: &[Work<'_>], calls: u32) {
 
 async fn run_member(
     job: &ChatStart,
-    handle: &Handle,
+    cancel: Arc<AtomicBool>,
     cwd: PathBuf,
     member: &MemberSpec,
     assignment: &str,
@@ -145,7 +173,7 @@ async fn run_member(
     };
     let adapter = agent::resolve_adapter(member.cli, member.cli_path.as_deref())?;
     let cmd = adapter.build(&req)?;
-    let out = process::run_with_cancel(&cmd, timeout, log, Some(handle.cancel.clone())).await?;
+    let out = process::run_with_cancel(&cmd, timeout, log, Some(cancel)).await?;
     read_headless_reply(&*adapter, &out, &req)
 }
 
@@ -172,7 +200,12 @@ pub(super) fn restore<'a>(
             && !selected.is_empty()
             && !tasks.iter().any(|t| {
                 t.id == selected
-                    && matches!(t.state, ParallelState::Failed | ParallelState::Unconfirmed)
+                    && matches!(
+                        t.state,
+                        ParallelState::Failed
+                            | ParallelState::Unconfirmed
+                            | ParallelState::Cancelled
+                    )
             }))
     {
         return Err("只能手动执行未完成的任务，或在全部成功后继续汇总".into());
@@ -217,11 +250,20 @@ async fn collect_deliveries(
         return None;
     }
     let root = ws.root().to_owned();
-    let items = work
+    let group = ws.group_dir();
+    let items: Vec<_> = work
         .iter()
-        .filter_map(|item| item.task.delivery.clone())
+        .filter_map(|item| Some((item.task.id.clone(), item.task.delivery.clone()?)))
         .collect();
-    let merged = tokio::task::spawn_blocking(move || delivery::merge(&root, items)).await;
+    let merged = tokio::task::spawn_blocking(move || {
+        for (id, d) in &items {
+            if !d.reviewed {
+                management::cache_originals(&root, &group, id, d);
+            }
+        }
+        delivery::merge(&root, items.into_iter().map(|(_, d)| d).collect())
+    })
+    .await;
     let mut results = match merged {
         Ok(Ok(deliveries)) => deliveries.into_iter(),
         error => {
@@ -249,7 +291,7 @@ async fn collect_deliveries(
         say(
             sink,
             gid,
-            "有文件需你决定，冲突文件未覆盖。请在运行记录查看各成员目录，按需手动合并，然后确认采用主目录现状。",
+            "有文件需你决定，冲突文件未覆盖。请在任务中心查看差异，按需采用成员版本或手动合并，再按主目录现状汇总。",
             false,
         );
         set_state(sink, gid, SessionState::WaitingDecision);
@@ -332,7 +374,11 @@ pub(super) async fn run(
             let log = ws.new_run_log(&member.name);
             item.task.attempt += 1;
             item.task.log = Some(log.display().to_string());
-            item.task.delivery = None;
+            if let Some(old) = item.task.delivery.take() {
+                item.task.previous_dirs.push(old.directory);
+            }
+            item.task.started_ms = None;
+            item.task.elapsed_ms = None;
             let root = ws.root().to_owned();
             let group = ws.group_dir();
             let prepared =
@@ -349,22 +395,31 @@ pub(super) async fn run(
                     }
                 };
             item.task.delivery = Some(prepared.delivery.clone());
+            let token = Arc::new(AtomicBool::new(false));
+            handle.parallel_retry.lock().ok()?.running.insert(
+                format!("{}:{}", item.task.id, item.task.attempt),
+                token.clone(),
+            );
+
             sink.emit(GroupEvent::Agent {
                 group_id: gid.clone(),
                 agent: member.cli,
                 state: "running",
             });
             pending.push(async move {
+                let started = Instant::now();
                 let result = async {
                     let timeout = Duration::from_secs(job.per_call_timeout_secs)
                         .min(duration.saturating_sub(elapsed()));
                     anyhow::ensure!(
-                        !timeout.is_zero() && !handle.cancel.load(Ordering::Relaxed),
+                        !timeout.is_zero()
+                            && !handle.cancel.load(Ordering::Relaxed)
+                            && !token.load(Ordering::Relaxed),
                         "任务已超时或停止"
                     );
                     let (answer, meta) = run_member(
                         job,
-                        handle,
+                        token.clone(),
                         prepared.delivery.directory.clone(),
                         member,
                         &assignment,
@@ -376,9 +431,14 @@ pub(super) async fn run(
                     anyhow::Ok((answer, meta, delivery))
                 }
                 .await;
-                (index, log, result)
+                (index, log, result, token, started.elapsed())
             });
             *calls += 1;
+        }
+        for item in &mut work {
+            if item.task.state == ParallelState::Running {
+                item.task.started_ms = Some(chrono::Utc::now().timestamp_millis());
+            }
         }
         publish(sink, gid, &work, *calls);
         // FuturesUnordered has not yet been polled, so no CLI has launched.
@@ -402,14 +462,22 @@ pub(super) async fn run(
             elapsed_secs: elapsed().as_secs(),
         });
 
-        while let Some((index, log, result)) = pending.next().await {
+        while let Some((index, log, result, token, spent)) = pending.next().await {
             let item = &mut work[index];
+            handle
+                .parallel_retry
+                .lock()
+                .ok()?
+                .running
+                .remove(&format!("{}:{}", item.task.id, item.task.attempt));
+            item.task.elapsed_ms = Some(spent.as_millis() as i64);
             sink.emit(GroupEvent::Agent {
                 group_id: gid.clone(),
                 agent: item.member.cli,
                 state: "idle",
             });
-            if handle.cancel.load(Ordering::Relaxed) {
+            if handle.cancel.load(Ordering::Relaxed) || token.load(Ordering::Relaxed) {
+                item.task.detail = Some("任务已停止，产物未合入。".into());
                 item.task.state = ParallelState::Cancelled;
             } else {
                 match result {
@@ -490,7 +558,9 @@ pub(super) async fn run(
                 .filter(|item| {
                     matches!(
                         item.task.state,
-                        ParallelState::Failed | ParallelState::Unconfirmed
+                        ParallelState::Failed
+                            | ParallelState::Unconfirmed
+                            | ParallelState::Cancelled
                     )
                 })
                 .map(|item| item.task.id.clone())
