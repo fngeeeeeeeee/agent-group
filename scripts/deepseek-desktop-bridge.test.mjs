@@ -89,6 +89,7 @@ async function fixture(t) {
     sessionController:{
       create:async()=>{calls.push('create');return {sessionId:'sid'};},
       rename:async()=>{}, wait:async()=>{},
+      state:async()=>({running:false,queue:[],pendingInput:[]}), cancel:async()=>({accepted:false}),
       prompt:async({requestId})=>{
         calls.push('prompt');
         log = events(7,requestId,'reply');
@@ -103,7 +104,12 @@ async function fixture(t) {
   t.after(()=>{socket.destroy();server.close();});
   const lines = createInterface({input:socket})[Symbol.asyncIterator]();
   const start = (token='key')=>socket.write(JSON.stringify({token,taskId:randomUUID(),cwd:process.cwd(),prompt:'test'})+'\n');
-  return {calls,lines,socket,start};
+  function reconnect() {
+    const peer=createConnection(server.address().port,'127.0.0.1');
+    t.after(()=>peer.destroy());
+    return {socket:peer,lines:createInterface({input:peer})[Symbol.asyncIterator]()};
+  }
+  return {calls,lines,socket,start,reconnect};
 }
 
 test('local connection requires auth before creating a session', async t=>{
@@ -130,5 +136,33 @@ test('binding is acknowledged before submit and duplicate acknowledgments cannot
   socket.write((binding.requestId+'\n').repeat(2));
   assert.equal(JSON.parse((await lines.next()).value).status,'accepted');
   assert.deepEqual(JSON.parse((await lines.next()).value),{status:'done',turn:7,text:'reply'});
+  assert.deepEqual(calls,['create','prompt']);
+});
+
+test('resuming an accepted turn rejects stale identities and cannot replay the prompt', async t=>{
+  const {socket,lines,calls,reconnect}=await fixture(t);
+  const request={protocol:2,token:'key',taskId:randomUUID(),cwd:process.cwd()};
+  const send=(peer,obj)=>peer.write(JSON.stringify(obj)+'\n');
+  send(socket,{...request,prompt:'test'});
+  const {sessionId,requestId}=JSON.parse((await lines.next()).value);
+  socket.write(requestId+'\n');
+  assert.equal(JSON.parse((await lines.next()).value).status,'accepted');
+  const resume={...request,resume:true,sessionId,requestId};
+  const attempt=async override=>{
+    const next=reconnect();
+    send(next.socket,{...resume,...override});
+    return JSON.parse((await next.lines.next()).value);
+  };
+  assert.equal((await attempt({})).status,'error');
+  socket.end();
+  await once(socket,'close');
+  for (const wrong of [{taskId:randomUUID()},{sessionId:'other'},{requestId:randomUUID()},{cwd:process.cwd()+'/other'}]) {
+    assert.equal((await attempt(wrong)).status,'error');
+  }
+  const next=reconnect();
+  send(next.socket,resume);
+  assert.equal(JSON.parse((await next.lines.next()).value).status,'resumed');
+  send(next.socket,{action:'poll',taken:false});
+  assert.equal(JSON.parse((await next.lines.next()).value).text,'reply');
   assert.deepEqual(calls,['create','prompt']);
 });

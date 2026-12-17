@@ -1,10 +1,10 @@
 import { IS_TAURI } from "../api";
-import { AGENTS } from "../types";
-import type { AgentKind, SessionState } from "../types";
+
+import type { SessionState } from "../types";
 
 type Props = {
   value: string;
-  target?: AgentKind;
+  target?: string;
   session: SessionState;
   busy: boolean;
   onChange: (v: string) => void;
@@ -43,7 +43,7 @@ export default function Composer({ value, target, session, busy, onChange, onSen
         </button>
       </div>
       <div className="hint">
-        <kbd>Enter</kbd> 发送 · <kbd>Shift</kbd> + <kbd>Enter</kbd> 换行 · {target ? `由 ${AGENTS[target].name} 分派` : "请指定 Leader"}
+        <kbd>Enter</kbd> 发送 · <kbd>Shift</kbd> + <kbd>Enter</kbd> 换行 · {target ? `由 ${target} 分派` : "请指定 Leader"}
       </div>
     </footer>
   );

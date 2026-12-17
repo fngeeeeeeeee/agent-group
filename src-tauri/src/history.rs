@@ -45,6 +45,8 @@ struct Message {
     ts: i64,
     from: String,
     agent_id: Option<AgentKind>,
+    #[serde(default)]
+    instance_id: Option<String>,
     role: Option<String>,
     text: String,
     meta: Option<String>,
@@ -189,7 +191,7 @@ fn load_at(dir: &Path, group_id: &str, workspace: &str) -> Result<HistoryView> {
     }
     if archived_batch {
         history.messages.push(Message{kind:MessageKind::System,ts:Local::now().timestamp_millis(),
-            from:"系统".into(),agent_id:None,role:None,meta:None,error:true,
+            from:"系统".into(),agent_id:None,instance_id:None,role:None,meta:None,error:true,
             text:"上次并行任务尚未汇总。已完成的结果已保留，请在运行记录中核对未完成项，再手动继续或结束。".into()});
     } else if interrupted_retry {
         history.messages.push(Message {
@@ -197,6 +199,7 @@ fn load_at(dir: &Path, group_id: &str, workspace: &str) -> Result<HistoryView> {
             ts: Local::now().timestamp_millis(),
             from: "系统".into(),
             agent_id: None,
+            instance_id: None,
             role: None,
             text: "上次调用被中断，执行结果待确认。请先检查工作目录和运行日志，再决定重试或结束。"
                 .into(),
@@ -301,6 +304,7 @@ impl Recorder {
             ts: Local::now().timestamp_millis(),
             from: "你".into(),
             agent_id: None,
+            instance_id: None,
             role: None,
             text: job.task.clone(),
             meta: None,
@@ -493,6 +497,7 @@ impl Recorder {
                     ts: Local::now().timestamp_millis(),
                     from: from.clone(),
                     agent_id: *agent,
+                    instance_id: self.history.job.as_ref().and_then(|j|j.members.iter().find(|m|m.name==*from && Some(m.cli)==*agent)).map(|m|m.instance_id.clone()),
                     role: role.map(str::to_owned),
                     text: text.clone(),
                     meta: meta.clone(),
@@ -538,7 +543,9 @@ impl Recorder {
                         elapsed_ms: None,
                         previous_dirs: vec![],
                         id,
-                        member: from.label().into(),
+                        member: checkpoint.member().map(|m|m.name.clone()).unwrap_or_else(||from.label().into()),
+                        instance_id: checkpoint.member().map(|m|m.instance_id.clone()).unwrap_or_default(),
+                        native: None,
                         task: checkpoint.assignment().to_owned(),
                         state: ParallelState::Running,
                         detail: None,
@@ -662,6 +669,7 @@ fn parse_legacy(md: &str) -> Vec<Message> {
                 kind,
                 ts,
                 from: author.into(),
+                instance_id: None,
                 agent_id,
                 role: None,
                 text: String::new(),

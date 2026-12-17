@@ -22,6 +22,8 @@ use uuid::Uuid;
 struct Endpoint {
     #[serde(default)]
     protocol: u8,
+    #[serde(default)]
+    resume: bool,
     port: u16,
     greeting: String,
     token: String,
@@ -31,6 +33,56 @@ fn record(file: &mut File, value: Value) -> Result<()> {
     writeln!(file, "{value}")?;
     file.sync_data()?;
     Ok(())
+}
+
+type Reader = tokio::io::Lines<BufReader<tokio::io::Take<tokio::net::tcp::OwnedReadHalf>>>;
+type Writer = tokio::net::tcp::OwnedWriteHalf;
+async fn connect(endpoint: &Endpoint) -> Result<(Reader, Writer)> {
+    let stream = TcpStream::connect(("127.0.0.1", endpoint.port))
+        .await
+        .context("请打开 DeepSeek Harness 并检查桌面插件")?;
+    let (reader, writer) = stream.into_split();
+    let mut lines = BufReader::new(reader.take(8 * 1024 * 1024)).lines();
+    ensure!(
+        Uuid::parse_str(&endpoint.greeting).is_ok()
+            && lines.next_line().await?.as_deref() == Some(endpoint.greeting.as_str()),
+        "桌面插件身份不匹配"
+    );
+
+    Ok((lines, writer))
+}
+fn endpoint() -> Result<Endpoint> {
+    let path = PathBuf::from(std::env::var_os("LOCALAPPDATA").context("无法定位本机配置")?)
+        .join("agent-group/harness.json");
+    let endpoint: Endpoint = serde_json::from_slice(
+        &std::fs::read(path).context("请打开 DeepSeek Harness 并启用桌面插件")?,
+    )?;
+    ensure!(endpoint.protocol == 2, "请更新 Harness 桌面插件");
+    Ok(endpoint)
+}
+pub(crate) async fn capability() -> &'static str {
+    let Ok(endpoint) = endpoint() else {
+        return "Harness 桌面插件未连接";
+    };
+    if !tokio::time::timeout(Duration::from_secs(2), connect(&endpoint))
+        .await
+        .is_ok_and(|r| r.is_ok())
+    {
+        return "Harness 桌面插件未连接";
+    }
+    if endpoint.resume {
+        "Harness 插件握手成功，支持断线重连"
+    } else {
+        "Harness 插件握手成功，更新插件快照后可重连"
+    }
+}
+async fn exchange(lines: &mut Reader, writer: &mut Writer, command: &Value) -> Result<Value> {
+    writer.write_all(format!("{command}\n").as_bytes()).await?;
+    let line = tokio::time::timeout(Duration::from_secs(5), lines.next_line())
+        .await
+        .context("桌面插件响应超时")??
+        .context("桌面插件连接已断开")?;
+    Ok(serde_json::from_str(&line)?)
 }
 
 async fn dispatch(
@@ -43,20 +95,12 @@ async fn dispatch(
     call: u32,
     announce: impl Fn(Option<View>),
 ) -> Result<String> {
-    let stream = TcpStream::connect(("127.0.0.1", endpoint.port))
-        .await
-        .context("请打开 DeepSeek Harness 并检查桌面插件")?;
-    let (reader, mut writer) = stream.into_split();
-    let mut lines = BufReader::new(reader.take(8 * 1024 * 1024)).lines();
-    ensure!(
-        Uuid::parse_str(&endpoint.greeting).is_ok()
-            && lines.next_line().await?.as_deref() == Some(endpoint.greeting.as_str()),
-        "桌面插件身份不匹配"
-    );
+    let (mut lines, mut writer) = connect(&endpoint).await?;
     let id = Uuid::new_v4().to_string();
     let request = json!({"protocol":2,"taskId":id,"cwd":req.cwd,"prompt":agent::merge_system(req),"token":endpoint.token});
     writer.write_all(format!("{request}\n").as_bytes()).await?;
     let mut session = String::new();
+    let mut binding = String::new();
     loop {
         let line = tokio::time::timeout(Duration::from_secs(15), lines.next_line())
             .await
@@ -68,6 +112,7 @@ async fn dispatch(
             Some("prepared") if !*submitted && event["taskId"] == id => {
                 let request_id = event["requestId"].as_str().context("缺少请求编号")?;
                 Uuid::parse_str(request_id)?;
+                binding = request_id.into();
                 ensure!(
                     event["sessionId"].as_str().is_some_and(|s| !s.is_empty()),
                     "缺少桌面会话编号"
@@ -102,7 +147,7 @@ async fn dispatch(
     control.start(
         View {
             agent: AgentKind::Dsh,
-            session_id: session,
+            session_id: session.clone(),
             turn_id: id.clone(),
             call,
             phase: Phase::Running,
@@ -116,6 +161,7 @@ async fn dispatch(
     let mut previous = None;
     let mut held = false;
     let mut release = false;
+    let mut reconnects = 0;
     loop {
         let taken = control
             .view()
@@ -129,12 +175,32 @@ async fn dispatch(
             "poll"
         };
         let command = json!({"action":action, "turn":turn, "taken":taken});
-        writer.write_all(format!("{command}\n").as_bytes()).await?;
-        let line = tokio::time::timeout(Duration::from_secs(5), lines.next_line())
-            .await
-            .context("桌面插件响应超时")??
-            .context("桌面插件连接已断开")?;
-        let event: Value = serde_json::from_str(&line)?;
+        let event = match exchange(&mut lines, &mut writer, &command).await {
+            Ok(event) => event,
+            Err(error) if !stopping && reconnects < 2 => {
+                reconnects += 1;
+                record(log, json!({"status":"reconnecting","attempt":reconnects}))?;
+                if let Some(mut v) = control.view() {
+                    v.label = Some("Harness · 正在重连原会话".into());
+                    announce(Some(v));
+                }
+                tokio::time::sleep(Duration::from_millis(350)).await;
+                let (mut read, mut write) = connect(&endpoint).await.context(error)?;
+                let reply=exchange(&mut read,&mut write,&json!({"resume":true,"protocol":2,"token":endpoint.token,"cwd":req.cwd,"taskId":id,"requestId":binding,"sessionId":session})).await?;
+                ensure!(
+                    reply["status"] == "resumed"
+                        && reply["taskId"] == id
+                        && reply["requestId"] == binding
+                        && reply["sessionId"] == session,
+                    "桌面插件无法确认原会话，未重新派发"
+                );
+                lines = read;
+                writer = write;
+                last = None;
+                continue;
+            }
+            Err(err) => return Err(err),
+        };
         let status = event["status"].as_str().context("缺少桌面状态")?;
         if stopping {
             record(log, json!({"status":status,"turn":turn}))?;
@@ -219,15 +285,7 @@ pub async fn run(
         "桌面模式仅支持 deepseek-flash，请清除模型覆盖"
     );
     let mut log = File::create_new(path)?;
-    let path = PathBuf::from(std::env::var_os("LOCALAPPDATA").context("无法定位本机配置")?)
-        .join("agent-group/harness.json");
-    let endpoint: Endpoint = serde_json::from_slice(&std::fs::read(path).context(
-        "请打开 DeepSeek Harness 并启用 Agent Group 桌面插件，或关闭原生客户端接管后使用 CLI",
-    )?)?;
-    ensure!(
-        endpoint.protocol == 2,
-        "请更新 Harness 群聊插件并重新启动 Harness"
-    );
+    let endpoint = endpoint()?;
 
     // A completed reply waiting for the user must not expire. A subsequent
     // running turn still observes the original budget.
@@ -347,6 +405,10 @@ mod tests {
     #[tokio::test]
     async fn desktop_cancel_targets_session_awaiting_approval() {
         roundtrip("stop").await;
+    }
+    #[tokio::test]
+    async fn desktop_reconnect_does_not_submit_again() {
+        roundtrip("disconnect").await;
     }
     #[tokio::test]
     async fn desktop_auto_returns_without_takeover() {

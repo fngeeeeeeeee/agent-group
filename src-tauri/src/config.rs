@@ -40,6 +40,8 @@ impl AgentKind {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MemberConfig {
+    #[serde(default)]
+    pub instance_id: String,
     pub name: String,
     pub cli: AgentKind,
     pub is_leader: bool,
@@ -116,26 +118,7 @@ impl Config {
                     g.name
                 );
             }
-            if g.members.len() > 4 {
-                bail!("群「{}」最多 4 个 agent", g.name);
-            }
-            for m in &g.members {
-                if m.name.trim().is_empty() {
-                    bail!("成员名字不能为空");
-                }
-                if m.name.contains(char::is_whitespace) || m.name.contains('@') {
-                    bail!("成员名字「{}」不能包含空格或 @", m.name);
-                }
-            }
-            for (i, m) in g.members.iter().enumerate() {
-                if g.members[..i].iter().any(|o| o.name == m.name) {
-                    bail!("群「{}」里成员名字「{}」重复了", g.name, m.name);
-                }
-                // 同一个 CLI 可以出现在不同群，但一个群里只能有一个
-                if g.members[..i].iter().any(|o| o.cli == m.cli) {
-                    bail!("群「{}」里 {} 重复了", g.name, m.cli.label());
-                }
-            }
+            validate_instances(&g.members)?;
         }
         Ok(())
     }
@@ -227,6 +210,7 @@ mod tests {
 
     fn member(name: &str, cli: AgentKind, leader: bool) -> MemberConfig {
         MemberConfig {
+            instance_id: String::new(),
             name: name.into(),
             cli,
             is_leader: leader,
@@ -355,6 +339,28 @@ mod tests {
     }
 
     #[test]
+    fn preserves_repeated_instances_on_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        let mut c = valid();
+        c.groups[0].members = (1..=3)
+            .map(|index| {
+                let mut m = member(&format!("DeepSeek-{index}"), AgentKind::Dsh, index == 2);
+                m.instance_id = format!("id-{index}");
+                m
+            })
+            .collect();
+        c.validate().unwrap();
+        let mut db = crate::storage::open(&dir.path().join("sessions")).unwrap();
+        let tx = db.transaction().unwrap();
+        store_config(&tx, &c).unwrap();
+        tx.commit().unwrap();
+        let back = load_at(&path).unwrap();
+        assert_eq!(back.groups[0].members[1].instance_id, "id-2");
+        assert!(back.groups[0].members[1].is_leader);
+    }
+
+    #[test]
     fn rejects_too_many_members() {
         let mut c = valid();
         for i in 0..4 {
@@ -424,4 +430,51 @@ mod tests {
         assert!(value.get("members").is_none(), "旧字段不该再写出");
         assert_eq!(value["groups"][0]["workspace"], "C:/old");
     }
+}
+
+pub(crate) fn alias(cli: AgentKind) -> &'static str {
+    if cli == AgentKind::Dsh {
+        "DeepSeek"
+    } else {
+        cli.label()
+    }
+}
+
+pub(crate) fn validate_instances(members: &[MemberConfig]) -> Result<()> {
+    if members.len() > 4 {
+        bail!("每群最多 4 个成员（含 Leader）")
+    }
+    for (i, m) in members.iter().enumerate() {
+        if m.name.is_empty()
+            || m.name
+                .chars()
+                .any(|c| c.is_control() || c.is_whitespace() || "@，,：:。、".contains(c))
+            || matches!(m.name.as_str(), "done" | "all" | "并行" | "全体" | "所有人")
+        {
+            bail!("成员名为空、使用保留词或包含无法识别的字符")
+        }
+        if members[..i].iter().any(|p| {
+            p.name.eq_ignore_ascii_case(&m.name)
+                || (!m.instance_id.is_empty() && p.instance_id == m.instance_id)
+        }) {
+            bail!("成员名或实例编号重复")
+        }
+        if members.iter().filter(|p| p.cli == m.cli).count() > 1 {
+            if !matches!(m.cli, AgentKind::Codex | AgentKind::Dsh)
+                || m.instance_id.trim().is_empty()
+            {
+                bail!("重复的 CLI 需要独立的 Codex 或 DeepSeek 实例编号")
+            }
+            if m.name.eq_ignore_ascii_case(alias(m.cli)) {
+                bail!("同类成员需使用带编号或自定义的名字")
+            }
+        }
+        if members
+            .iter()
+            .any(|p| p.cli != m.cli && m.name.eq_ignore_ascii_case(alias(p.cli)))
+        {
+            bail!("名称与其他成员的 CLI 别名冲突")
+        }
+    }
+    Ok(())
 }

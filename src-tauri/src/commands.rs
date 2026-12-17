@@ -64,11 +64,8 @@ pub async fn detect_clis() -> Vec<CliStatus> {
 }
 
 #[tauri::command]
-pub async fn verify_dsh_account(path: Option<String>) -> Result<(), String> {
-    if let Some(s) = &path && !PathBuf::from(s).is_absolute() {
-        return Err("请选择完整的 dsh 路径".into());
-    }
-    agent::readiness::verify_dsh(path.as_deref()).await
+pub async fn agent_capabilities(kind: AgentKind, path: Option<String>, model: Option<String>, verify: bool) -> Result<String, String> {
+    agent::readiness::capabilities(kind, path.as_deref(), model, verify).await
 }
 
 #[tauri::command]

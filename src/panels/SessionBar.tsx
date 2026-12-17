@@ -56,7 +56,7 @@ export default function SessionBar({
         <div className="turn-info">
           <Badge variant={VARIANT[session]} label={LABEL[session]} />
           <span>{(active || session === "interrupted") && turn
-            ? `${AGENTS[turn.from].name}${turn.to ? " → " + AGENTS[turn.to].name : ""} · 第 ${turn.round} 轮`
+            ? `${turn.member ?? AGENTS[turn.from].name}${turn.to ? " → " + (turn.target ?? AGENTS[turn.to].name) : ""} · 第 ${turn.round} 轮`
             : missing.length ? "还差 " + missing.join(" · ") : ""}</span>
         </div>
       )}

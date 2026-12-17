@@ -21,12 +21,7 @@ export type CliStatus = {
 
 export type Role = "leader" | "member";
 
-export type MemberState = {
-  joined: boolean;
-  role: Role;
-  model?: string | null;
-  cli_path?: string | null;
-};
+
 
 export type ChatMessage = {
   id: string;
@@ -85,6 +80,8 @@ export const EMPTY_BOARD: TaskBoard = {
 export type TurnReason = "mention" | "fallback" | "user" | "done" | "thinking";
 
 export type TurnInfo = {
+  member?:string;
+  target?:string|null;
   from: AgentKind;
   to: AgentKind | null;
   round: number;
@@ -97,6 +94,7 @@ export type Usage = { rounds: number; calls: number; elapsedSec: number };
 export const EMPTY_USAGE: Usage = { rounds: 0, calls: 0, elapsedSec: 0 };
 
 export type MemberConfig = {
+  instance_id: string;
   name: string;
   cli: AgentKind;
   is_leader: boolean;
@@ -130,6 +128,8 @@ export type NativeSession = {
 
 // 桌面版从会话存档恢复消息和会话状态，从工作区读取任务板。
 export type ParallelTask = {
+  instance_id?: string;
+  native?: NativeSession | null;
   attempt: number;
   started_ms?: number | null;
   elapsed_ms?: number | null;
@@ -154,7 +154,7 @@ export type Group = {
   id: string;
   name: string;
   workspace: string;
-  members: Record<AgentKind, MemberState>;
+  members: MemberConfig[];
   draft: string;
   messages: ChatMessage[];
   session: SessionState;
@@ -234,6 +234,8 @@ export type GroupEvent =
     }
   | {
       kind: "turn";
+      member?:string;
+      target?:string|null;
       group_id: string;
       from: AgentKind;
       to: AgentKind | null;
@@ -260,13 +262,29 @@ export type GroupEvent =
       board: TaskBoard;
     };
 
-export function initialMembers(): Record<AgentKind, MemberState> {
-  return {
-    claude: { joined: false, role: "member" },
-    codex: { joined: false, role: "member" },
-    agy: { joined: false, role: "member" },
-    dsh: { joined: false, role: "member" },
-  };
+export function addInstance(members: MemberConfig[], cli: AgentKind, path?: string | null): MemberConfig[] {
+  if (members.length >= 4) return members;
+  const first = members.find(m => m.cli === cli);
+  if (first && cli !== "codex" && cli !== "dsh") return members;
+  const base = AGENTS[cli].name;
+  const used = new Set(members.map(m=>m.name.toLowerCase()));
+  function freeName() {
+    let i=1;
+    while (used.has((base+"-"+i).toLowerCase())) i++;
+    const name = base+"-"+i;
+    used.add(name.toLowerCase());
+    return name;
+  }
+  const next = members.map(m=>m.cli===cli && m.name.toLowerCase()===base.toLowerCase() ? {...m,name:freeName()} : m);
+  return [...next, {
+    cli, name: first || used.has(base.toLowerCase()) ? freeName() : base,
+    instance_id: crypto.randomUUID(), is_leader: !first && members.length===0,
+    cli_path: path ?? first?.cli_path, model: first?.model,
+  }];
+}
+
+export function initialMembers(...kinds: AgentKind[]): MemberConfig[] {
+  return kinds.reduce<MemberConfig[]>((list,kind)=>addInstance(list,kind),[]);
 }
 
 // 没起名字的群按成员名拼一个，像「Claude、Codex 和 Antigravity」
@@ -279,5 +297,5 @@ export function suggestName(kinds: AgentKind[]): string {
 
 export function groupName(g: Group): string {
   if (g.name.trim()) return g.name;
-  return suggestName(KINDS.filter((k) => g.members[k].joined));
+  return g.members.map(m=>m.name).join("、") || "新群聊";
 }

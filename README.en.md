@@ -106,7 +106,7 @@ recovery.
 | 👑 | **Leader and members** | One Leader breaks down and delegates; the rest take work by `@mention`. The Leader can be mentioned back |
 | ⚡ | **Real CLI calls** | Invokes local `claude` / `codex` / `agy` / `dsh` binaries — no simulated conversation |
 | 🎯 | **Mention routing** | Parses `@target` from each reply to pick the next speaker, with a fallback |
-| 🧵 | **Parallel dispatch** | With native takeover off, the Leader can use `@并行` to assign several members at once; a failed item can be retried alone |
+| 🧵 | **Parallel dispatch** | The Leader can use `@并行` to assign several members at once; a failed item can be retried alone |
 | 🗃 | **Isolation and merge** | Git projects get a detached worktree per attempt, other folders get a copy. Conflicts are reviewed before summarising; non-conflicting additions and edits merge automatically |
 | 📋 | **Shared task board** | `任务板.md` in the group directory is the shared state; the right panel refreshes after every round |
 | 🛡 | **Enforced limits** | Rounds, calls, per-call timeout and total duration are enforced in Rust |
@@ -222,8 +222,12 @@ build is needed to use it. The previous `v0.1.0` stays on the Releases page for 
 | Convention | Meaning |
 |---|---|
 | `@Codex please change …` | Address one member directly |
-| `@并行` + a structured task list | Dispatch to several members at once (requires **native takeover off**, and at least two members besides the Leader) |
+| `@并行` + a structured task list | Dispatch to several members at once (requires at least two members besides the Leader) |
 | `@done` | The Leader closes the round |
+
+**Multiple instances in source builds** (not included in the v0.1.1 installer). Select Codex as Leader and add DeepSeek, then click “增加一个 DeepSeek” twice. Each group supports four members including the Leader. Rename instances in member management. Use `@DeepSeek-2` on the first line to address a specific member or ask the Leader to dispatch distinct tasks with `@并行`. Calls share account limits and may queue.
+
+“检测能力” checks local capabilities without sending a model prompt. “验证账号和模型” sends one CLI test message and consumes quota. For native mode, [configure the Harness plugin](scripts/deepseek-desktop-smoke.md) before dispatch. Use Task Center to take over and hand back individual tasks. Keep the same takeover setting when recovering an archived batch.
 
 Parallel tasks on a Git repository require Git to be installed and the repository to have at
 least one commit.
@@ -392,7 +396,7 @@ still need manual verification.
 |---|---|---|
 | Phase 0 – 4 | Scaffold, four CLI adapters, three-column workbench, orchestrator, session recovery, retry | Done |
 | Multi-group and layout | Independent workspaces, resizable columns, per-sender chat bubbles | Done |
-| Parallel dispatch | `@并行`, worktree / copy isolation, conflict review, per-item retry | Done (native takeover mode remains serial) |
+| Parallel dispatch | `@并行`, worktree / copy isolation, conflict review, per-item retry | Implemented, live parallel takeover validation pending |
 | SQLite persistence | Transactional saves, item review after restart, manual batch resume | Done |
 | Native client takeover | Inspect / take over / hand back the same task in vendor clients | Integrated; tested with Codex and DeepSeek, Claude Code and Antigravity pending |
 | DeepSeek desktop dispatch | Harness plugin submit, approval hints, extra instructions, stop, per-turn hand-back | Backend flow passes; real sidebar UI verification pending |
@@ -409,8 +413,7 @@ still need manual verification.
   have not yet been verified on an independent machine.
 - Compatibility testing is concentrated on Codex and DeepSeek Harness on Windows x64.
 - **Pause only takes effect between calls.** The in-flight call must finish or be terminated.
-- **Native client takeover supports serial dispatch only**; parallel mode requires it to be
-  turned off.
+- **Parallel native takeover is limited to Codex and DeepSeek.** On a brief disconnect the app attempts to rejoin the original session. Check the original task before manually retrying an uncertain submission.
 - **Parallel copies and Git worktrees are not cleaned up automatically** — watch disk usage.
 - **Auto-merge applies file by file and cannot be rolled back as a batch**; back up the main
   and member directories before relying on it.

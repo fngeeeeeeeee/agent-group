@@ -1,11 +1,12 @@
 import { Avatar } from "../ui/Avatar";
 import { useState } from "react";
-import { IS_TAURI, pickCliPath, verifyDshAccount } from "../api";
-import { AGENTS, KINDS } from "../types";
-import type { AgentKind, AgentRuntime, CliStatus, MemberState } from "../types";
+import { IS_TAURI, pickCliPath, agentCapabilities } from "../api";
+import { AGENTS } from "../types";
+import type { AgentKind, AgentRuntime, CliStatus, MemberConfig } from "../types";
 
 type Props = {
   kind: AgentKind;
+  name?: string;
   status?: CliStatus;
   live: AgentRuntime;
   isLeader: boolean;
@@ -17,12 +18,14 @@ type Props = {
   disabled?: boolean;
   onLeader?: (kind: AgentKind) => void;
   onRemove?: (kind: AgentKind) => void;
+  model?: string | null;
   cliPath?: string | null;
   onCliPathChange?: (path: string | null) => void;
 };
 
 export default function AgentRow({
   kind,
+  name,
   status,
   live,
   isLeader,
@@ -31,6 +34,7 @@ export default function AgentRow({
   disabled,
   onLeader,
   onRemove,
+  model,
   cliPath,
   onCliPathChange,
 }: Props) {
@@ -41,12 +45,11 @@ export default function AgentRow({
   const [checking, setChecking] = useState(false);
   const [result, setResult] = useState("");
   const account = cliPath ? (manual?.path === cliPath ? manual.account : null) : status?.account;
-  async function verify() {
+  async function verify(test: boolean) {
     setChecking(true);
     setResult("");
     try {
-      await verifyDshAccount(cliPath);
-      setResult("已收到 DeepSeek 账号回复");
+      setResult(await agentCapabilities(kind, test, cliPath, model));
     } catch (e) {
       setResult(String(e));
     } finally {
@@ -95,12 +98,12 @@ export default function AgentRow({
           disabled={off}
           title={usable ? (checked ? "取消选择" : "选中") : status?.detail}
         >
-          <Line kind={kind} isLeader={isLeader} checked={checked} />
+          <Line name={name} kind={kind} isLeader={isLeader} checked={checked} />
           <Sub text={sub} />
         </button>
       ) : (
         <div className="ag-agent-main">
-          <Line kind={kind} isLeader={isLeader} />
+          <Line name={name} kind={kind} isLeader={isLeader} />
           <Sub text={sub} />
         </div>
       )}
@@ -158,12 +161,12 @@ export default function AgentRow({
         </div>
       )}
       {account && <div className="ag-account">{account}</div>}
-      {IS_TAURI && kind === "dsh" && usable && live === "idle" && (
+      {IS_TAURI && (kind === "dsh" || kind === "codex") && usable && live !== "running" && (
         <div className="ag-account" aria-live="polite">
-          <button type="button" className="ag-minibtn" disabled={checking || picking} onClick={verify}>
-            {checking ? "验证中…" : "验证账号"}
-          </button>{" "}
-          {result || "发送一条固定测试消息，会消耗账号额度"}
+          <button type="button" className="ag-minibtn" disabled={checking || picking} onClick={()=>void verify(false)}>检测能力</button>{" "}
+          <button type="button" className="ag-minibtn" disabled={checking || picking} onClick={()=>void verify(true)}>验证账号和模型</button>
+          <div>仅验证账号和模型会发送一条测试消息，消耗账号额度。</div>
+          {checking ? "正在检查…" : result}
         </div>
       )}
       {pathError && <p className="ag-agent-path-error" role="alert">{pathError}</p>}
@@ -172,17 +175,19 @@ export default function AgentRow({
 }
 
 function Line({
+  name,
   kind,
   isLeader,
   checked,
 }: {
+  name?: string;
   kind: AgentKind;
   isLeader: boolean;
   checked?: boolean;
 }) {
   return (
     <span className="ag-agent-line">
-      <span className="ag-agent-name">{AGENTS[kind].name}</span>
+      <span className="ag-agent-name">{name ?? AGENTS[kind].name}</span>
       {isLeader && <span className="ag-pill">leader</span>}
       {checked && (
         <span className="ag-check" aria-hidden="true">
@@ -197,6 +202,6 @@ function Sub({ text }: { text: string }) {
   return <span className="ag-agent-sub" title={text}>{text}</span>;
 }
 
-export function joinedKinds(members: Record<AgentKind, MemberState>): AgentKind[] {
-  return KINDS.filter((k) => members[k].joined);
+export function joinedKinds(members: MemberConfig[]): AgentKind[] {
+  return members.map(m=>m.cli);
 }

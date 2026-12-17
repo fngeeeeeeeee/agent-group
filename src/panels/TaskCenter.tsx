@@ -12,7 +12,9 @@ type Props = {
 };
 
 function failureHint(task: ParallelTask) {
-  if (task.state === "unconfirmed") return "上次运行中断，请先核对已有结果，避免重复执行。";
+  const diagnosis = task.detail?.split("【诊断】")[1]?.split("\n")[0];
+  if (task.state === "unconfirmed") return (diagnosis ?? "") + "请先核对原会话，避免重复执行。";
+  if (diagnosis) return diagnosis;
   if (task.state !== "failed") return null;
   const reason = task.detail?.split("日志：")[0] ?? "";
   if (/model_not_found|unsupported model|模型不可用/i.test(reason)) return "模型不可用，请检查账号支持的模型。";
@@ -89,6 +91,12 @@ export default function TaskCenter({group,initialId,onClose,retry,stopGroup,retr
   const resume = pending && live.length > 0 && live.every(t=>t.state==="succeeded");
   const refresh = ()=>reload(v=>v+1);
   const retryable = task && ["failed","unconfirmed","cancelled"].includes(task.state);
+  async function native(t:ParallelTask,operation:string) {
+    if (!t.native) return;
+    setError("");
+    try { await taskCenter(gid,{kind:"native",id:t.id,attempt:t.attempt,session:t.native.session_id,turn:t.native.turn_id,operation}); }
+    catch(e){setError(String(e));}
+  }
   async function stop(t:ParallelTask) {
     try { await taskCenter(gid,{kind:"stop",id:t.id,attempt:t.attempt}); }
     catch(e) { setError(String(e)); }
@@ -131,10 +139,20 @@ export default function TaskCenter({group,initialId,onClose,retry,stopGroup,retr
               {parallel && active && task.state==="running" &&
                 <button className="tc-danger" onClick={()=>stop(task)}>仅停止此任务</button>}
               {parallel && retryable && pending && !review &&
-                <button onClick={()=>retry(task.id)}>仅重试此任务</button>}
+                <button onClick={()=>retry(task.id)}>{task.state==="unconfirmed"?"已核对，重新执行":"仅重试此任务"}</button>}
               {IS_TAURI && !!task.attempt && <button onClick={()=>setLog(!log)}>{log ? "返回详情" : "查看日志"}</button>}
             </div>
             <div className="tc-goal">{task.task}</div>
+            {task.native && <section>
+              <strong>{task.native.label ?? "Codex 原生会话"}</strong>
+              <p>会话 {task.native.session_id} · 回合 {task.native.turn_id}</p>
+              {parallel && active && task.state==="running" && <div className="tc-row">
+                {task.native.agent==="codex" && <button onClick={()=>native(task,"view")}>查看终端</button>}
+                {task.native.phase==="running" ?
+                  <button onClick={()=>native(task,"takeover")}>接管此任务</button> :
+                  <button disabled={task.native.phase!=="ready"} onClick={()=>native(task,"handback")}>{task.native.phase==="ready"?"交还此任务":"等待客户端完成"}</button>}
+              </div>}
+            </section>}
             {failureHint(task) && <div className="tc-warning">{failureHint(task)}</div>}
             {task.detail && <details><summary>查看详情</summary><pre>{task.detail}</pre></details>}
             {parallel && active && retryable && <p>其余成员结束后可手动重试。</p>}

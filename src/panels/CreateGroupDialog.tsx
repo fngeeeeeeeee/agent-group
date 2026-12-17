@@ -36,7 +36,7 @@ export default function CreateGroupDialog({ clis, onClose, onCreate }: Props) {
     setPicked((prev) =>
       prev.includes(kind)
         ? prev.filter((k) => k !== kind)
-        : KINDS.filter((k) => k === kind || prev.includes(k)),
+        : prev.length < 4 ? [...prev,kind] : prev,
     );
   }
 
@@ -111,7 +111,7 @@ export default function CreateGroupDialog({ clis, onClose, onCreate }: Props) {
               <section>
                 <div className="ag-panel-label">谁是 Leader</div>
                 <div className="ag-chips">
-                  {selected.map((kind) => (
+                  {[...new Set(selected)].map((kind) => (
                     <button
                       key={kind}
                       type="button"
@@ -124,7 +124,13 @@ export default function CreateGroupDialog({ clis, onClose, onCreate }: Props) {
                     </button>
                   ))}
                 </div>
-                <p className="ag-panel-hint">Leader 负责拆解目标、决定下一个谁上。</p>
+                {(["codex","dsh"] as const).filter(k=>selected.includes(k)).map(k=>
+                  <div className="tc-row" key={k}>
+                    <span>{AGENTS[k].name} × {selected.filter(v=>v===k).length}</span>
+                    <button type="button" className="ag-minibtn" disabled={selected.length>=4} onClick={()=>setPicked([...selected,k])}>增加一个 {AGENTS[k].name}</button>
+                    <button type="button" className="ag-minibtn" disabled={selected.filter(v=>v===k).length<2} onClick={()=>setPicked(selected.filter((_,i)=>i!==selected.lastIndexOf(k)))}>减少一个</button>
+                  </div>)}
+                <p className="ag-panel-hint">每群上限 4 人。同类成员默认第一位担任所选 Leader，建群后可更换。</p>
               </section>
             )}
 

@@ -19,6 +19,10 @@ pub enum ParallelState {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ParallelTask {
     #[serde(default)]
+    pub(crate) instance_id: String,
+    #[serde(default)]
+    pub(crate) native: Option<native::View>,
+    #[serde(default)]
     pub(crate) delivery: Option<delivery::Delivery>,
     #[serde(default)]
     pub(crate) started_ms: Option<i64>,
@@ -51,6 +55,7 @@ pub(super) struct Work<'a> {
 
 #[derive(Default)]
 pub(super) struct RetryChoice {
+    pub(crate) controls: HashMap<String, Arc<native::Control>>,
     running: HashMap<String, Arc<AtomicBool>>,
     allowed: Vec<String>,
     selected: Option<String>,
@@ -96,10 +101,6 @@ pub(super) fn parse_plan<'a>(
     calls: u32,
     rounds: u32,
 ) -> Result<Vec<Work<'a>>, String> {
-    if job.native_clients {
-        return Err("当前原生客户端模式支持逐个派发".into());
-    }
-
     let payload = answer
         .trim_start()
         .split_once('\n')
@@ -115,18 +116,23 @@ pub(super) fn parse_plan<'a>(
 
     let mut work: Vec<Work<'_>> = Vec::with_capacity(list.len());
     for item in list {
-        let name = item.member.trim();
+        let name = resolve_name(job, item.member.trim())?;
         let member = job
             .members
             .iter()
             .find(|member| member.name == name && !member.is_leader)
             .ok_or_else(|| format!("找不到可接手的成员「{name}」"))?;
-        if item.task.trim().is_empty() || work.iter().any(|item| item.member.cli == member.cli) {
+        if item.task.trim().is_empty() || work.iter().any(|item| item.member.name == member.name) {
             return Err("每位成员须有一项独立且非空的任务".into());
+        }
+        if job.native_clients && !matches!(member.cli, AgentKind::Codex | AgentKind::Dsh) {
+            return Err("原生并行仅支持 Codex 和 DeepSeek 成员".into());
         }
         work.push(Work {
             member,
             task: ParallelTask {
+                instance_id: member.instance_id.clone(),
+                native: None,
                 delivery: None,
                 started_ms: None,
                 elapsed_ms: None,
@@ -159,6 +165,10 @@ async fn run_member(
     cancel: Arc<AtomicBool>,
     cwd: PathBuf,
     member: &MemberSpec,
+    control: &native::Control,
+    call: u32,
+    submitted: &mut bool,
+    announce: impl Fn(Option<native::View>),
     assignment: &str,
     timeout: Duration,
     log: &std::path::Path,
@@ -171,6 +181,35 @@ async fn run_member(
         timeout,
         bypass: false,
     };
+    if job.native_clients {
+        let started = Instant::now();
+        let answer = match member.cli {
+            AgentKind::Dsh => {
+                native::dsh::run(&req, log, &cancel, submitted, control, call, announce).await?
+            }
+            AgentKind::Codex => {
+                let adapter = agent::resolve_adapter(member.cli, member.cli_path.as_deref())?;
+                let cmd = adapter.build(&req)?;
+                native::codex::run(
+                    &cmd.program,
+                    &req,
+                    log,
+                    control,
+                    call,
+                    &cancel,
+                    announce,
+                    submitted,
+                )
+                .await?
+                .text
+            }
+            _ => anyhow::bail!("该成员不支持原生并行"),
+        };
+        return Ok((
+            answer,
+            format!("{:.1}s · 原生客户端", started.elapsed().as_secs_f64()),
+        ));
+    }
     let adapter = agent::resolve_adapter(member.cli, member.cli_path.as_deref())?;
     let cmd = adapter.build(&req)?;
     let out = process::run_with_cancel(&cmd, timeout, log, Some(cancel)).await?;
@@ -219,7 +258,11 @@ pub(super) fn restore<'a>(
             let member = job
                 .members
                 .iter()
-                .find(|m| !m.is_leader && m.name == task.member)
+                .find(|m| {
+                    !m.is_leader
+                        && m.name == task.member
+                        && (task.instance_id.is_empty() || task.instance_id == m.instance_id)
+                })
                 .ok_or("找不到原批次成员")?;
             if task.id == selected {
                 task.state = ParallelState::Queued;
@@ -365,10 +408,13 @@ pub(super) async fn run(
         }
 
         let mut pending = FuturesUnordered::new();
+        let (updates, mut changes) =
+            tokio::sync::mpsc::unbounded_channel::<(usize, native::View)>();
         for index in next.drain(..) {
             let item = &mut work[index];
             item.task.state = ParallelState::Running;
             item.task.detail = None;
+            item.task.native = None;
             let member = item.member;
             let assignment = item.task.task.clone();
             let log = ws.new_run_log(&member.name);
@@ -401,13 +447,32 @@ pub(super) async fn run(
                 token.clone(),
             );
 
+            let control = Arc::new(native::Control::default());
+            let call = *calls + 1;
+            if job.native_clients {
+                handle.parallel_retry.lock().ok()?.controls.insert(
+                    format!("{}:{}", item.task.id, item.task.attempt),
+                    control.clone(),
+                );
+            }
             sink.emit(GroupEvent::Agent {
                 group_id: gid.clone(),
                 agent: member.cli,
                 state: "running",
             });
+            let notify = updates.clone();
             pending.push(async move {
+                let latest = Mutex::new(None);
+                let announce = |view: Option<native::View>| {
+                    if let Some(view) = view {
+                        if let Ok(mut v) = latest.lock() {
+                            *v = Some(view.clone());
+                        }
+                        let _ = notify.send((index, view));
+                    }
+                };
                 let started = Instant::now();
+                let mut submitted = false;
                 let result = async {
                     let timeout = Duration::from_secs(job.per_call_timeout_secs)
                         .min(duration.saturating_sub(elapsed()));
@@ -422,6 +487,10 @@ pub(super) async fn run(
                         token.clone(),
                         prepared.delivery.directory.clone(),
                         member,
+                        &control,
+                        call,
+                        &mut submitted,
+                        announce,
                         &assignment,
                         timeout,
                         &log,
@@ -431,7 +500,15 @@ pub(super) async fn run(
                     anyhow::Ok((answer, meta, delivery))
                 }
                 .await;
-                (index, log, result, token, started.elapsed())
+                (
+                    index,
+                    log,
+                    result,
+                    token,
+                    started.elapsed(),
+                    latest.into_inner().ok().flatten(),
+                    submitted,
+                )
             });
             *calls += 1;
         }
@@ -462,7 +539,27 @@ pub(super) async fn run(
             elapsed_secs: elapsed().as_secs(),
         });
 
-        while let Some((index, log, result, token, spent)) = pending.next().await {
+        while !pending.is_empty() {
+            let (index, log, result, token, spent, view, submitted) = tokio::select! {
+                ready=pending.next()=>ready?,
+                Some((index,view))=changes.recv(),if job.native_clients=>{
+                    if work[index].task.state==ParallelState::Running {
+                        work[index].task.native=Some(view);
+                        publish(sink,gid,&work,*calls);
+                    }
+                    continue;
+                }
+            };
+            work[index].task.native = view;
+            if result.is_ok()
+                && let Some(v) = &mut work[index].task.native
+            {
+                v.label = Some("已返回群聊".into());
+            }
+            handle.parallel_retry.lock().ok()?.controls.remove(&format!(
+                "{}:{}",
+                work[index].task.id, work[index].task.attempt
+            ));
             let item = &mut work[index];
             handle
                 .parallel_retry
@@ -477,7 +574,14 @@ pub(super) async fn run(
                 state: "idle",
             });
             if handle.cancel.load(Ordering::Relaxed) || token.load(Ordering::Relaxed) {
-                item.task.detail = Some("任务已停止，产物未合入。".into());
+                item.task.detail = Some(
+                    if submitted {
+                        "已请求停止，请核对原生客户端，产物未合入。"
+                    } else {
+                        "任务已停止，产物未合入。"
+                    }
+                    .into(),
+                );
                 item.task.state = ParallelState::Cancelled;
             } else {
                 match result {
@@ -502,8 +606,15 @@ pub(super) async fn run(
                         });
                     }
                     Err(error) => {
-                        item.task.state = ParallelState::Failed;
-                        item.task.detail = Some(format!("{error:#}\n日志：{}", log.display()));
+                        item.task.state = if submitted {
+                            ParallelState::Unconfirmed
+                        } else {
+                            ParallelState::Failed
+                        };
+                        item.task.detail = Some(agent::diagnosis::describe(&format!(
+                            "{error:#}\n日志：{}",
+                            log.display()
+                        )));
                     }
                 }
             }

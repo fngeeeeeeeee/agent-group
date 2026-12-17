@@ -37,3 +37,9 @@ node --test scripts/deepseek-desktop-account.test.mjs scripts/deepseek-desktop-d
 ```
 
 On 2026-12-14 the installed desktop host (CLI `0.3.0-rc.1`) registered and completed a live turn using the signed-in DeepSeek account. The configured default was a Qwen endpoint at `127.0.0.1:8080` with no listener. Selecting the account model only in the test session avoided changing the default or the Windows proxy. The exact reply differed from the requested token. The host session list and journal were verified; visual sidebar acceptance and Agent Group handback remain open. The temporary local host profile patch was restored after verification.
+
+### Parallel sessions and short disconnects
+
+The updated plugin advertises reconnect support in its local discovery file. Update the installed snapshot as described above before testing reconnects. A successful greeting from an older protocol 2 plugin only confirms that the plugin is reachable.
+
+Use separate DeepSeek instances with distinct assignments. Confirm that each task in Task Center has a different session. Take over one task, finish its approvals in Harness and hand it back. The other tasks should continue. On a brief transport loss the bridge accepts only the same task, request, session and working directory for an accepted submission. It never resends the prompt during recovery. The in-memory binding expires after 30 seconds offline or when the host exits. If recovery fails, inspect the original session before retrying.

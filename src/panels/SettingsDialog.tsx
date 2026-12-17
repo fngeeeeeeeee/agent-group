@@ -94,7 +94,7 @@ export default function SettingsDialog({ limits, bypass, nativeClients, onSave, 
 
             {IS_TAURI && <Switch
               label="原生客户端接管"
-              description="DeepSeek 需启用新版 Harness 插件。在原会话中审批。点接管后可在 Harness 补充指令，完成后点交还群聊。终止时会请求停止当前回合。关闭后使用本机 CLI。"
+              description="Codex 和 DeepSeek 的并行任务可在任务中心逐项接管。DeepSeek 需启用新版 Harness 插件。在原会话中审批。点接管后可在 Harness 补充指令，完成后点交还群聊。终止时会请求停止当前回合。关闭后使用本机 CLI。"
               value={native}
               onChange={setNative}
             />}

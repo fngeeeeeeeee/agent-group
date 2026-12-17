@@ -9,7 +9,7 @@ import {
   DEFAULT_LIMITS,
   EMPTY_BOARD,
   EMPTY_USAGE,
-  KINDS,
+  addInstance,
   groupName,
   initialMembers,
   workspaceLocked,
@@ -25,8 +25,6 @@ import type {
   GroupConfig,
   Limits,
   MemberConfig,
-  MemberState,
-  Role,
 } from "./types";
 
 let seq = 0;
@@ -46,7 +44,7 @@ function emptyGroup(o: {
   id: string;
   name: string;
   workspace?: string;
-  members?: Record<AgentKind, MemberState>;
+  members?: MemberConfig[];
 }): Group {
   const now = Date.now();
   return {
@@ -67,21 +65,12 @@ function emptyGroup(o: {
   };
 }
 
-function toMemberConfigs(members: Record<AgentKind, MemberState>): MemberConfig[] {
-  return KINDS.filter((k) => members[k].joined).map((k) => ({
-    name: AGENTS[k].name,
-    cli: k,
-    is_leader: members[k].role === "leader",
-    model: members[k].model ?? null,
-    cli_path: members[k].cli_path ?? null,
-  }));
-}
 
 function chatOptions(group: Group, limits: Limits, bypass: boolean, nativeClients: boolean): ChatRetry {
   return {
     group_id: group.id,
     workspace: group.workspace,
-    members: toMemberConfigs(group.members),
+    members: group.members,
     ...limits,
     bypass,
     native_clients: nativeClients,
@@ -89,19 +78,8 @@ function chatOptions(group: Group, limits: Limits, bypass: boolean, nativeClient
 }
 
 function groupFromConfig(gc: GroupConfig): Group {
-  const members = initialMembers();
-  for (const m of gc.members ?? []) {
-    members[m.cli] = {
-      joined: true,
-      role: m.is_leader ? "leader" : "member",
-      model: m.model,
-      cli_path: m.cli_path,
-    };
-  }
-  const joined = KINDS.filter((k) => members[k].joined);
-  if (joined.length > 0 && !joined.some((k) => members[k].role === "leader")) {
-    members[joined[0]] = { ...members[joined[0]], role: "leader" };
-  }
+  const members = (gc.members ?? []).map(m=>({...m,instance_id:m.instance_id || crypto.randomUUID()}));
+  if (members.length && !members.some(m=>m.is_leader)) members[0].is_leader=true;
   return emptyGroup({ id: gc.id, name: gc.name, workspace: gc.workspace ?? "", members });
 }
 
@@ -262,6 +240,7 @@ export function useGroups() {
             break;
           case "turn":
             em.turn({
+              member:e.member, target:e.target,
               from: e.from,
               to: e.to,
               round: e.round,
@@ -330,7 +309,7 @@ export function useGroups() {
           id,
           name,
           workspace: workspace || null,
-          members: toMemberConfigs(members),
+          members,
         })),
         active_group_id: activeId,
         limits,
@@ -406,16 +385,8 @@ export function useGroups() {
     };
   }, [activeGroupId, activeWorkspace, patch]);
 
-  const joined = useMemo(
-    () => (active ? KINDS.filter((k) => active.members[k].joined) : []),
-    [active],
-  );
-
-  const leader = useMemo(
-    () => joined.find((k) => active!.members[k].role === "leader"),
-    [active, joined],
-  );
-
+  const joined = active?.members ?? [];
+  const leader = joined.find(m=>m.is_leader)?.name;
   const missing = useMemo(() => {
     if (!active) return [];
     const out: string[] = [];
@@ -433,14 +404,9 @@ export function useGroups() {
       leader?: AgentKind;
       cliPaths?: Partial<Record<AgentKind, string | null>>;
     }) => {
-      const kinds = KINDS.filter((k) => input.kinds.includes(k));
-      const members = initialMembers();
-      for (const k of kinds) {
-        members[k] = { joined: true, role: "member", cli_path: input.cliPaths?.[k] };
-      }
-      const lead =
-        input.leader && kinds.includes(input.leader) ? input.leader : kinds[0];
-      if (lead) members[lead].role = "leader";
+      const members = input.kinds.reduce<MemberConfig[]>((list,k)=>addInstance(list,k,input.cliPaths?.[k]),[]);
+      const lead = members.find(m=>m.cli===input.leader) ?? members[0];
+      for (const m of members) m.is_leader=m===lead;
       const g = emptyGroup({
         id: nextGroupId(),
         name: input.name?.trim() || "",
@@ -454,68 +420,25 @@ export function useGroups() {
     [select, setGroups],
   );
 
-  const invite = useCallback(
-    (gid: string, kinds: AgentKind[]) => {
-      patch(gid, (g) => {
-        const members = { ...g.members };
-        let hasLeader = KINDS.some(
-          (k) => members[k].joined && members[k].role === "leader",
-        );
-        for (const k of kinds) {
-          if (members[k].joined) continue;
-          if (!hasLeader) {
-            members[k] = { ...members[k], joined: true, role: "leader" };
-            hasLeader = true;
-          } else {
-            members[k] = { ...members[k], joined: true, role: "member" };
-          }
-        }
-        return { members, updatedAt: Date.now() };
-      });
-    },
-    [patch],
-  );
-
-  const removeMember = useCallback(
-    (gid: string, kind: AgentKind) => {
-      patch(gid, (g) => {
-        if (!g.members[kind].joined) return {};
-        const members = {
-          ...g.members,
-          [kind]: { joined: false, role: "member" as Role },
-        };
-        if (g.members[kind].role === "leader") {
-          const fallback = KINDS.find((k) => k !== kind && members[k].joined);
-          if (fallback) members[fallback] = { ...members[fallback], role: "leader" };
-        }
-        return { members, updatedAt: Date.now() };
-      });
-    },
-    [patch],
-  );
-
-  const makeLeader = useCallback(
-    (gid: string, kind: AgentKind) => {
-      patch(gid, (g) => {
-        if (!g.members[kind].joined) return {};
-        const members = {} as Record<AgentKind, MemberState>;
-        for (const k of KINDS) {
-          members[k] = { ...g.members[k], role: k === kind ? "leader" : "member" };
-        }
-        return { members, updatedAt: Date.now() };
-      });
-    },
-    [patch],
-  );
-
-  const setCliPath = useCallback(
-    (gid: string, kind: AgentKind, path: string | null) => {
-      patch(gid, (g) => ({
-        members: { ...g.members, [kind]: { ...g.members[kind], cli_path: path } },
-      }));
-    },
-    [patch],
-  );
+  const changeMembers = useCallback((gid:string, change:(list:MemberConfig[])=>MemberConfig[], pathOnly=false) => {
+    patch(gid,g=>{
+      if (workspaceLocked(g) && !pathOnly) return {};
+      return { members:change(g.members),updatedAt:Date.now() };
+    });
+  },[patch]);
+  const invite = (gid:string,kind:AgentKind,path?:string|null) =>
+    changeMembers(gid,list=>addInstance(list,kind,path));
+  const removeMember = (gid:string,id:string) => changeMembers(gid,list=>{
+    const rest=list.filter(m=>m.instance_id!==id);
+    if (rest.length && !rest.some(m=>m.is_leader)) rest[0]={...rest[0],is_leader:true};
+    return rest;
+  });
+  const makeLeader = (gid:string,id:string) =>
+    changeMembers(gid,list=>list.map(m=>({...m,is_leader:m.instance_id===id})));
+  const renameMember = (gid:string,id:string,name:string) =>
+    changeMembers(gid,list=>list.map(m=>m.instance_id===id ? {...m,name} : m));
+  const setCliPath = (gid:string,id:string,path:string|null) =>
+    changeMembers(gid,list=>list.map(m=>m.instance_id===id ? {...m,cli_path:path} : m),true);
 
   const renameGroup = useCallback(
     (gid: string, name: string) => {
@@ -601,8 +524,8 @@ export function useGroups() {
       patch(gid, () => ({ draft: "" }));
       pushMsg(gid, { kind: "user", from: "你", text });
 
-      const kinds = KINDS.filter((k) => snap.members[k].joined);
-      const lead = kinds.find((k) => snap.members[k].role === "leader");
+      const token=text.match(/^@([^\s@，,：:。、]+)/)?.[1]?.toLowerCase();
+      const lead = (snap.members.find(m=>m.name.toLowerCase()===token)??snap.members.find(m=>m.is_leader))?.cli;
 
       if (!snap.workspace) {
         say(gid, "这个群还没有工作文件夹，先点群名右边选一个。", true);
@@ -795,6 +718,7 @@ export function useGroups() {
     invite,
     removeMember,
     makeLeader,
+    renameMember,
     setCliPath,
     renameGroup,
     deleteGroup,

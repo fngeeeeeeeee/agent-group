@@ -6,7 +6,7 @@ import type { AgentKind, ChatMessage, SessionState } from "../types";
 type Props = {
   messages: ChatMessage[];
   session: SessionState;
-  running: AgentKind[];
+  running: {kind?:AgentKind;name?:string}[];
   ready: { workspace: boolean; members: number; leader: boolean };
 };
 
@@ -15,7 +15,7 @@ export default function Transcript({ messages, session, running, ready }: Props)
   const contentRef = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
 
-  const runningKey = running.join();
+  const runningKey = running.map(r=>r.name??r.kind).join();
   useLayoutEffect(() => {
     const transcript = scrollRef.current;
     if (transcript) transcript.scrollTop = transcript.scrollHeight;
@@ -45,11 +45,11 @@ export default function Transcript({ messages, session, running, ready }: Props)
       <div className="msgs" ref={contentRef}>
         {messages.length === 0 && <Blank ready={ready} />}
         {messages.map((message) => <Message key={message.id} message={message} />)}
-        {session === "running" && running.map(kind => (
-          <article key={kind} className="msg agent">
-            <Avatar kind={kind} />
+        {session === "running" && running.map(({kind,name}) => (
+          <article key={name??kind} className="msg agent">
+            <Avatar kind={kind??agentKey(name??"")} name={name} />
             <div className="msg-body">
-              <header className="meta"><span className="who">{AGENTS[kind].name}</span>正在运行</header>
+              <header className="meta"><span className="who">{name??(kind && AGENTS[kind].name)}</span>正在运行</header>
               <div className="bubble"><span className="typing"><i /><i /><i /></span></div>
             </div>
           </article>

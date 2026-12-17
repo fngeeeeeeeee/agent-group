@@ -83,7 +83,7 @@ mod tests {
         for kind in [AgentKind::Codex, AgentKind::Dsh] {
             let path = locate(kind).expect("CLI missing");
             crate::process::check_cli_version(&path).await.unwrap();
-            let account = crate::agent::readiness::describe(kind, &path)
+            let account = crate::agent::readiness::capabilities(kind, path.to_str(), None, false)
                 .await
                 .unwrap();
             println!("{} version check passed. {account}", kind.label());

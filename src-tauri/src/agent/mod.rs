@@ -5,6 +5,7 @@ pub mod claude;
 pub mod codex;
 pub mod dsh;
 pub(crate) mod readiness;
+pub(crate) mod diagnosis;
 #[cfg(windows)]
 mod discovery;
 

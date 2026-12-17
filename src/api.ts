@@ -26,8 +26,8 @@ export async function pickWorkspace(): Promise<string | null> {
   return typeof picked === "string" ? picked : null;
 }
 
-export function verifyDshAccount(path?: string | null): Promise<void> {
-  return invoke("verify_dsh_account", { path: path ?? null });
+export function agentCapabilities(kind: AgentKind, verify: boolean, path?: string | null, model?: string | null): Promise<string> {
+  return invoke("agent_capabilities", { kind, verify, path: path ?? null, model: model ?? null });
 }
 
 export async function pickCliPath(kind: AgentKind, currentPath?: string | null) {

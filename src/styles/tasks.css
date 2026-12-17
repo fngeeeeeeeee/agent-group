@@ -53,3 +53,7 @@
 .tc-list label > div { flex: 1; }
 .tc-list input { appearance: auto; accent-color: var(--accent); }
 .tc-actions { flex-shrink: 0; max-height: 40%; }
+
+.ag-instance-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 5px 0 8px 44px; }
+.ag-instance-tools .ag-input { width: 160px; }
+.ag-memberpanel .ag-account, .ag-agent-name { overflow-wrap: anywhere; }

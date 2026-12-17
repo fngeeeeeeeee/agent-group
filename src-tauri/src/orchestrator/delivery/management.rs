@@ -16,6 +16,13 @@ mod tests;
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Action {
+    Native {
+        id: String,
+        attempt: u32,
+        session: String,
+        turn: String,
+        operation: String,
+    },
     Stop {
         id: String,
         attempt: u32,
@@ -50,6 +57,43 @@ fn tasks(db: &Connection, gid: &str, limit: i64) -> Result<Vec<ParallelTask>> {
 
 pub fn execute(sessions: &Sessions, gid: &str, action: Action) -> Result<Value> {
     let db = crate::storage::open(&config::config_path().with_file_name("sessions"))?;
+    if let Action::Native {
+        id,
+        attempt,
+        session,
+        turn,
+        operation,
+    } = action
+    {
+        let handle = sessions
+            .inner
+            .lock()
+            .map_err(|_| anyhow::anyhow!("会话表不可用"))?
+            .get(gid)
+            .cloned()
+            .context("任务已结束")?;
+        let control = handle
+            .parallel_retry
+            .lock()
+            .map_err(|_| anyhow::anyhow!("任务状态不可用"))?
+            .controls
+            .get(&format!("{id}:{attempt}"))
+            .cloned()
+            .context("任务已结束或已切换")?;
+        ensure!(
+            control
+                .view()
+                .is_some_and(|v| v.session_id == session && v.turn_id == turn),
+            "原生回合已切换"
+        );
+        match operation.as_str() {
+            "view" => control.open(&session, false)?,
+            "takeover" => control.open(&session, true)?,
+            "handback" => control.handback(&session, &turn)?,
+            _ => bail!("未知原生操作"),
+        }
+        return Ok(Value::Null);
+    }
     if let Action::Stop { id, attempt } = action {
         let task = lookup(&db, gid, &id)?;
         ensure!(

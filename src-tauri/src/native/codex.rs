@@ -130,6 +130,28 @@ impl Connection {
     }
 }
 
+// Subscribe to the original thread only. Never start a second turn to recover a reply.
+fn resume_snapshot(result: &Value, session: &str, turn: &str) -> Result<Option<Value>> {
+    if result.pointer("/thread/id").and_then(Value::as_str) != Some(session) {
+        bail!("Codex 重连会话不匹配")
+    }
+    let current = result
+        .pointer("/thread/turns")
+        .and_then(Value::as_array)
+        .and_then(|items| items.last())
+        .context("无法确认 Codex 原回合")?;
+    if current["id"] != turn {
+        bail!("Codex 原回合已经切换，请先核对客户端")
+    }
+    match current["status"].as_str() {
+        Some("inProgress") => Ok(None),
+        Some("completed" | "interrupted" | "failed") => Ok(Some(
+            json!({"method":"turn/completed","params":{"threadId":session,"turn":current}}),
+        )),
+        _ => bail!("Codex 原回合状态未知"),
+    }
+}
+
 fn terminal(program: &Path, cwd: &Path, address: &str, token: String, session: &str) -> Terminal {
     Terminal {
         command: CommandSpec {
@@ -237,11 +259,18 @@ pub(crate) async fn run(
             phase: Phase::Running,
             label: None,
         },
-        Client::Terminal(terminal(program, &req.cwd, &address, token, &session)),
+        Client::Terminal(terminal(
+            program,
+            &req.cwd,
+            &address,
+            token.clone(),
+            &session,
+        )),
     )?;
     let mut last_view = control.view();
     announce(last_view.clone());
 
+    let mut reconnects = 0;
     let mut answer: Option<String> = None;
     let mut finished = false;
     let mut next_tick = tokio::time::interval(Duration::from_millis(80));
@@ -254,7 +283,25 @@ pub(crate) async fn run(
                 biased;
                 _ = tokio::time::sleep_until(expires), if !finished => bail!("Codex 原生回合超过单次调用时限"),
                 _ = next_tick.tick() => None,
-                event = connection.read() => Some(event?),
+                event = connection.read() => match event {
+                    Ok(event)=>Some(event),
+                    Err(_) if reconnects<2 && !cancel.load(Ordering::Acquire)=>{
+                        reconnects+=1;
+                        if let Some(mut v)=control.view(){v.label=Some("Codex · 正在重连原会话".into());announce(Some(v));}
+                        let log=connection.log.try_clone()?;
+                        connection=timeout(Duration::from_secs(8),async {
+                            let mut client=Connection::connect(&address,&token,log).await?;
+                            let result=client.request("thread/resume",json!({"threadId":session,"excludeTurns":false})).await?;
+                            if let Some(completed)=resume_snapshot(&result,&session,&turn)?{
+                                client.pending.push_back(completed);
+                            }
+                            anyhow::Ok(client)
+                        }).await.context("Codex 原生会话重连超时")??;
+                        announce(control.view());
+                        continue;
+                    }
+                    Err(error)=>return Err(error).context("Codex 原生会话连接已断开"),
+                },
             }
         };
         if cancel.load(Ordering::Acquire) {
@@ -331,4 +378,21 @@ fn agent_text(item: &Value) -> Option<&str> {
         return item["text"].as_str().filter(|text| !text.trim().is_empty());
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn reconnect_requires_matching_thread_and_latest_turn() {
+        let mut result = json!({"thread":{"id":"s","turns":[{"id":"t","status":"inProgress"}]}});
+        assert!(resume_snapshot(&result, "other", "t").is_err());
+        assert!(resume_snapshot(&result, "s", "older").is_err());
+        assert!(resume_snapshot(&result, "s", "t").unwrap().is_none());
+        result["thread"]["turns"][0]["status"] = json!("completed");
+        assert_eq!(
+            resume_snapshot(&result, "s", "t").unwrap().unwrap()["method"],
+            "turn/completed"
+        );
+    }
 }

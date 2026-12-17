@@ -1,3 +1,4 @@
+import { workspaceLocked } from "./types";
 import { useState } from "react";
 import { IS_TAURI } from "./api";
 import BoardPanel from "./panels/BoardPanel";
@@ -110,7 +111,9 @@ export default function App() {
                 key={`transcript-${a.id}`}
                 messages={a.messages}
                 session={a.session}
-                running={running}
+                running={a.parallelTasks?.some(t=>t.state==="running") ?
+                  a.parallelTasks.filter(t=>t.state==="running").map(t=>({name:t.member,kind:a.members.find(m=>m.name===t.member)?.cli})) :
+                  running.map(kind=>({kind,name:a.turn?.from===kind?a.turn.member:undefined}))}
                 ready={{
                   workspace: Boolean(a.workspace),
                   members: g.joined.length,
@@ -206,7 +209,9 @@ export default function App() {
           clis={g.clis}
           members={a.members}
           runtime={a.runtime}
-          onInvite={(kinds) => g.invite(a.id, kinds)}
+          current={a.turn?.member} tasks={a.parallelTasks} locked={workspaceLocked(a)}
+          onInvite={(kind,path) => g.invite(a.id,kind,path)}
+          onRename={(id,name)=>g.renameMember(a.id,id,name)}
           onRemove={(kind) => g.removeMember(a.id, kind)}
           onLeader={(kind) => g.makeLeader(a.id, kind)}
           onCliPathChange={(kind, path) => g.setCliPath(a.id, kind, path)}

@@ -69,6 +69,9 @@ export async function inspectTurn(controller, session, binding, command, signal)
   return {status, turn:result.turn};
 }
 
+// Bind recovery to the same host and accepted request. Never submit on reconnect.
+const active = new WeakMap();
+
 export async function serve(host, socket, token) {
   const abort = new AbortController();
   const {signal} = abort;
@@ -84,26 +87,50 @@ export async function serve(host, socket, token) {
   try {
     const request = JSON.parse((await iterator.next()).value);
     if (request.token !== token || !isAbsolute(request.cwd) ||
-        !/^[a-f0-9-]{36}$/.test(request.taskId) || !request.prompt?.trim()) return;
-    phase = 'prepare';
-    const dispatch = createDesktopDispatch(host.sessionController, {cwd:request.cwd});
-    const binding = await dispatch.prepare(request.taskId, 'Agent Group · ' + request.taskId.slice(0,8));
-    phase = 'account';
-    await selectDesktopDeepSeekAccount(host, binding);
-    const session = host.agents.get(binding.sessionId)?.session;
-    if (typeof session?.snapshotEvents !== 'function') throw Error('events unavailable');
-    if (request.protocol === 2 && (typeof host.sessionController.state !== 'function' ||
-        typeof host.sessionController.cancel !== 'function')) throw Error('control unavailable');
-    send({status:'prepared', protocol:2, ...binding});
-    // Rust must have flushed the binding to disk before confirming.
-    if ((await iterator.next()).value !== binding.requestId) return;
-    socket.setTimeout(0);
-    phase = 'submit';
-    await dispatch.submit(binding, request.prompt, signal);
-    send({status:'accepted'});
+        !/^[a-f0-9-]{36}$/.test(request.taskId) || (request.resume ? request.protocol !== 2 || request.prompt != null : !request.prompt?.trim())) return;
+    let records = active.get(host);
+    if (!records) active.set(host, records = new Map());
+    let binding, session;
+    if (request.resume) {
+      phase = 'resume';
+      const saved = records.get(request.taskId);
+      if (!saved || saved.cwd !== request.cwd || saved.binding.sessionId !== request.sessionId ||
+          saved.binding.requestId !== request.requestId || saved.socket && !saved.socket.destroyed) throw Error('stale binding');
+      binding = saved.binding;
+      session = host.agents.get(binding.sessionId)?.session;
+      if (!session?.snapshotEvents) throw Error('session unavailable');
+      saved.socket = socket;
+      socket.setTimeout(0);
+      send({status:'resumed', ...binding});
+    } else {
+      phase = 'prepare';
+      const dispatch = createDesktopDispatch(host.sessionController, {cwd:request.cwd});
+      binding = await dispatch.prepare(request.taskId, 'Agent Group · ' + request.taskId.slice(0,8));
+      phase = 'account';
+      await selectDesktopDeepSeekAccount(host, binding);
+      session = host.agents.get(binding.sessionId)?.session;
+      if (typeof session?.snapshotEvents !== 'function') throw Error('events unavailable');
+      if (request.protocol === 2 && (typeof host.sessionController.state !== 'function' ||
+          typeof host.sessionController.cancel !== 'function')) throw Error('control unavailable');
+      send({status:'prepared', protocol:2, ...binding});
+      if ((await iterator.next()).value !== binding.requestId) return;
+      socket.setTimeout(0);
+      phase = 'submit';
+      await dispatch.submit(binding, request.prompt, signal);
+      if (request.protocol === 2) records.set(request.taskId, {binding, cwd:request.cwd, socket, taken:false});
+      send({status:'accepted'});
+    }
     phase = 'observe';
     if (request.protocol === 2) {
-      let taken = false;
+      const saved = records.get(request.taskId);
+      socket.once('close', () => {
+        if (saved.socket !== socket) return;
+        saved.socket = null;
+        setTimeout(() => {
+          if (records.get(request.taskId) === saved && !saved.socket) records.delete(request.taskId);
+        }, 30000).unref();
+      });
+      let taken = saved.taken;
       let ready;
       while (!signal.aborted) {
         const line = await iterator.next();
@@ -111,11 +138,15 @@ export async function serve(host, socket, token) {
         const command = JSON.parse(line.value);
         if (!['poll','release','stop'].includes(command.action)) throw Error('invalid control');
         taken ||= command.taken === true;
+        saved.taken = taken;
         const event = await inspectTurn(host.sessionController, session, binding, {...command,taken}, signal);
         if (event.status === 'ready' && ready === event.turn) send({status:'held',turn:ready});
         else send(event);
         ready = event.status === 'ready' ? event.turn : undefined;
-        if (['failed','done','cancel_requested','unconfirmed'].includes(event.status)) return;
+        if (['failed','done','cancel_requested','unconfirmed'].includes(event.status)) {
+          records.delete(request.taskId);
+          return;
+        }
       }
       return;
     }
@@ -162,7 +193,7 @@ export function apply(ctx) {
     try {
       mkdirSync(dirname(path), {recursive:true});
       const temp = path + '.' + randomUUID();
-      writeFileSync(temp, JSON.stringify({port:server.address().port, greeting, token, protocol:2}), {flag:'wx', mode:0o600});
+      writeFileSync(temp, JSON.stringify({port:server.address().port, greeting, token, protocol:2, resume:true}), {flag:'wx', mode:0o600});
       renameSync(temp, path);
     } catch { server.close(); console.error('Agent Group discovery file unavailable'); }
   });

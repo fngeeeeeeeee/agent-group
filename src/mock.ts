@@ -146,14 +146,8 @@ function group(over: Partial<Group> & { id: string; name: string; workspace: str
   };
 }
 
-const membersA = initialMembers();
-membersA.claude = { joined: true, role: "leader" };
-membersA.codex = { joined: true, role: "member" };
-membersA.agy = { joined: true, role: "member" };
-
-const membersB = initialMembers();
-membersB.codex = { joined: true, role: "leader" };
-membersB.agy = { joined: true, role: "member" };
+const membersA = initialMembers("claude","codex","agy");
+const membersB = initialMembers("codex","agy");
 
 // 两个群，成员和文件夹都不同，用来演示互不串台
 export const MOCK_GROUPS: Group[] = [

@@ -1,25 +1,30 @@
+import { useState } from "react";
 import { Button } from "@astryxdesign/core/Button";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { Layout } from "@astryxdesign/core/Layout";
 import { IS_TAURI } from "../api";
-import { KINDS } from "../types";
-import type { AgentKind, AgentRuntime, CliStatus, MemberState } from "../types";
+import { AGENTS, KINDS } from "../types";
+import type { AgentKind, AgentRuntime, CliStatus, MemberConfig, ParallelTask } from "../types";
 import AgentRow from "./AgentRow";
 
 type Props = {
   title: string;
   clis: CliStatus[];
-  members: Record<AgentKind, MemberState>;
+  members: MemberConfig[];
+  tasks?: ParallelTask[];
+  current?: string;
+  locked: boolean;
   runtime: Record<AgentKind, AgentRuntime>;
-  onInvite: (kinds: AgentKind[]) => void;
-  onRemove: (kind: AgentKind) => void;
-  onLeader: (kind: AgentKind) => void;
-  onCliPathChange: (kind: AgentKind, path: string | null) => void;
+  onInvite: (kind: AgentKind, path?:string|null) => void;
+  onRemove: (id: string) => void;
+  onLeader: (id: string) => void;
+  onRename: (id:string,name:string)=>void;
+  onCliPathChange: (id: string, path: string | null) => void;
   onClose: () => void;
 };
 
 export default function MemberPanel({
-  title,
+  title, current, tasks, locked, onRename,
   clis,
   members,
   runtime,
@@ -30,11 +35,18 @@ export default function MemberPanel({
   onClose,
 }: Props) {
   const byKind = new Map(clis.map((c) => [c.kind, c]));
-  const joined = KINDS.filter((k) => members[k].joined);
-  const rest = KINDS.filter((k) => !members[k].joined);
+  const joined = members;
+  const rest = KINDS.filter(k=>!members.some(m=>m.cli===k));
+  const [edit,setEdit]=useState("");
+  const [draft,setDraft]=useState("");
+  const [paths,setPaths]=useState<Partial<Record<AgentKind,string|null>>>({});
+  const invalid = !draft || /[\s@，,：:。、\u0000-\u001f]/.test(draft) ||
+    ["done","all","全体","并行","所有人",...KINDS.map(k=>AGENTS[k].name.toLowerCase())].includes(draft.toLowerCase()) ||
+    members.some(m=>m.instance_id!==edit && m.name.toLowerCase()===draft.toLowerCase());
+  const running = tasks?.filter(t=>t.state==="running") ?? [];
 
   return (
-    <Dialog isOpen onOpenChange={(next) => !next && onClose()} width={460} purpose="form">
+    <Dialog isOpen onOpenChange={(next) => !next && onClose()} width={560} purpose="form">
       <Layout
         header={<DialogHeader title={`${title} · 成员`} onOpenChange={onClose} hasDivider />}
         content={
@@ -45,25 +57,34 @@ export default function MemberPanel({
                 <p className="ag-panel-hint">还没有成员。从下面拉几个进来。</p>
               ) : (
                 <div className="ag-agent-list">
-                  {joined.map((kind) => (
-                    <AgentRow
-                      key={kind}
-                      kind={kind}
-                      status={byKind.get(kind)}
-                      live={runtime[kind]}
-                      isLeader={members[kind].role === "leader"}
-                      disabled={false}
-                      onLeader={onLeader}
-                      onRemove={onRemove}
-                      cliPath={members[kind].cli_path}
-                      onCliPathChange={IS_TAURI ? (path) => onCliPathChange(kind, path) : undefined}
-                    />
+                  {joined.map(m => (
+                    <div key={m.instance_id}>
+                      <AgentRow kind={m.cli} name={m.name} status={byKind.get(m.cli)}
+                        live={running.length ? running.some(t=>t.instance_id===m.instance_id)?"running":"idle" : current && current!==m.name?"idle":runtime[m.cli]}
+                        isLeader={m.is_leader} disabled={false}
+                        onLeader={locked?undefined:()=>onLeader(m.instance_id)}
+                        onRemove={locked?undefined:()=>onRemove(m.instance_id)}
+                        model={m.model} cliPath={m.cli_path}
+                        onCliPathChange={IS_TAURI ? path=>onCliPathChange(m.instance_id,path) : undefined} />
+                      {!locked && <div className="ag-instance-tools">
+                        {edit===m.instance_id ? <>
+                          <input className="ag-input" aria-label="成员名称" maxLength={32} value={draft} onChange={e=>setDraft(e.target.value)} />
+                          <button className="ag-minibtn" disabled={invalid} onClick={()=>{onRename(edit,draft);setEdit("");}}>保存名称</button>
+                          <button className="ag-minibtn" onClick={()=>setEdit("")}>取消</button>
+                          {invalid && <small>请使用唯一名称，避开保留词、空格及分隔符。</small>}
+                        </> : <>
+                          <button className="ag-minibtn" onClick={()=>{setDraft(m.name);setEdit(m.instance_id);}}>改名</button>
+                          {(m.cli==="codex" || m.cli==="dsh") && members.find(v=>v.cli===m.cli)===m &&
+                            <button className="ag-minibtn" disabled={members.length>=4} onClick={()=>onInvite(m.cli,m.cli_path)}>增加一个 {AGENTS[m.cli].name}</button>}
+                        </>}
+                      </div>}
+                    </div>
                   ))}
                 </div>
               )}
             </section>
 
-            {rest.length > 0 && (
+            {!locked && members.length<4 && rest.length > 0 && (
               <section>
                 <div className="ag-panel-label">拉进这个群</div>
                 <div className="ag-agent-list">
@@ -76,15 +97,15 @@ export default function MemberPanel({
                         status={status}
                         live={runtime[kind]}
                         isLeader={false}
-                        onSelect={(k) => onInvite([k])}
-                        cliPath={members[kind].cli_path}
-                        onCliPathChange={IS_TAURI ? (path) => onCliPathChange(kind, path) : undefined}
+                        onSelect={k=>onInvite(k,paths[k])}
+                        cliPath={paths[kind]}
+                        onCliPathChange={IS_TAURI ? (path) => setPaths(prev=>({...prev,[kind]:path})) : undefined}
                       />
                     );
                   })}
                 </div>
                 <p className="ag-panel-hint">
-                  同一个 agent 可以同时在多个群里，拉进来不影响它在别处的会话。
+                  每群最多 4 人。同类成员共享本机账号额度，分别接收任务。
                 </p>
               </section>
             )}

@@ -26,16 +26,7 @@ pub use parallel::{ParallelTask,ParallelState};
 
 pub const EVENT_NAME: &str = "agent-group:event";
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct MemberSpec {
-    pub name: String,
-    pub cli: AgentKind,
-    pub is_leader: bool,
-    #[serde(default)]
-    pub model: Option<String>,
-    #[serde(default)]
-    pub cli_path: Option<String>,
-}
+pub use crate::config::MemberConfig as MemberSpec;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatStart {
@@ -73,6 +64,8 @@ pub struct RetryCheckpoint {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct RetryCall {
+    #[serde(default)]
+    instance_id: String,
     agent: AgentKind,
     sender: String,
     message: String,
@@ -85,7 +78,17 @@ struct RetryCall {
     claude_resume: Option<native::ClaudeResume>,
 }
 
+impl RetryCall {
+    fn matches(&self, member:&MemberSpec) -> bool {
+        self.agent==member.cli && (self.instance_id.is_empty() || member.instance_id==self.instance_id)
+    }
+}
+
 impl RetryCheckpoint {
+    pub(crate) fn member(&self) -> Option<&MemberSpec> {
+        self.job.members.iter().find(|m|self.call.matches(m))
+    }
+
     pub(crate) fn assignment(&self) -> &str {
         &self.call.message
     }
@@ -100,7 +103,9 @@ impl RetryCheckpoint {
         }
         // 保留原来的路由和任务，允许用户先修正 CLI 路径和限额。
         for member in &mut self.job.members {
-            let Some(updated) = request.members.iter().find(|m| m.cli == member.cli) else {
+            let Some(updated) = request.members.iter().find(|m| m.cli == member.cli && (if member.instance_id.is_empty() {
+                request.members.iter().filter(|other| other.cli==m.cli).count()==1
+            }else{ m.instance_id==member.instance_id })) else {
                 return Err(format!("请先把本次会话的成员「{}」加回群聊", member.name));
             };
             member.cli_path = updated.cli_path.clone();
@@ -113,7 +118,7 @@ impl RetryCheckpoint {
         self.job.bypass = request.bypass;
         self.job.native_clients = request.native_clients;
         validate(&self.job)?;
-        if !self.job.members.iter().any(|m| m.cli == self.call.agent) {
+        if !self.job.members.iter().any(|m| self.call.matches(m)) {
             return Err("存档里找不到需要重试的成员".into());
         }
         if self.call.completed_reply.is_none() && self.call.claude_resume.is_none() && (self.call.calls >= self.job.max_calls
@@ -147,6 +152,8 @@ pub enum GroupEvent {
         error: bool,
     },
     Turn {
+        member: String,
+        target: Option<String>,
         #[serde(skip)]
         attempt: Option<(Box<RetryCheckpoint>,String,bool)>,
         group_id: String,
@@ -274,6 +281,7 @@ impl Sessions {
 
 pub fn start(app: AppHandle, sessions: Sessions, job: ChatStart) -> Result<(), String> {
     validate(&job)?;
+    if let Some(token)=mention::extract_target(&job.task){resolve_name(&job,&token)?;}
     let ws = Workspace::for_group(&job.workspace, &job.group_id)
         .map_err(|e| format!("无法确定群工作目录：{e}"))?;
     let handle = sessions.begin(&job.group_id)?;
@@ -346,9 +354,12 @@ pub fn resume_batch(
         .find(|m| m.is_leader)
         .ok_or("批次缺少 Leader")?
         .cli;
+    if request.native_clients != job.native_clients {return Err("恢复批次需保持原生接管设置与原任务一致".into())}
+    let leader_id = job.members.iter().find(|m|m.is_leader).unwrap().instance_id.clone();
     let mut checkpoint = RetryCheckpoint {
         job,
         call: RetryCall {
+            instance_id: leader_id,
             agent: leader,
             sender: "并行任务结果".into(),
             message: String::new(),
@@ -361,11 +372,10 @@ pub fn resume_batch(
     }
     .prepare(request)?;
     let job = checkpoint.job;
-    if job.native_clients
-        || job.max_calls.saturating_sub(calls)
+    if job.max_calls.saturating_sub(calls)
             < 1 + tasks.iter().filter(|t| t.reply.is_none()).count() as u32
     {
-        return Err("恢复并行批次需关闭原生接管，并预留未完成项和 Leader 汇总的调用额度".into());
+        return Err("恢复并行批次需预留未完成项和 Leader 汇总的调用额度".into());
     }
     parallel::restore(&job, tasks.clone(), &task_id)?;
     let ws = Workspace::for_group(&job.workspace, &gid).map_err(|e| e.to_string())?;
@@ -419,6 +429,16 @@ fn launch(
     });
 }
 
+fn resolve_name(job:&ChatStart,name:&str)->Result<String,String>{
+    if let Some(m)=job.members.iter().find(|m|m.name.eq_ignore_ascii_case(name)){return Ok(m.name.clone())}
+    let matches:Vec<_>=job.members.iter().filter(|m|crate::config::alias(m.cli).eq_ignore_ascii_case(name)).map(|m|m.name.clone()).collect();
+    match matches.len(){
+        0=>Ok(name.into()),
+        1=>Ok(matches[0].clone()),
+        _=>Err(format!("@{name} 对应多个成员，请指定 @{}",matches.join("、@"))),
+    }
+}
+
 fn validate(job: &ChatStart) -> Result<(), String> {
     if !PathBuf::from(&job.workspace).is_dir() {
         return Err(format!("工作文件夹不存在：{}", job.workspace));
@@ -430,15 +450,7 @@ fn validate(job: &ChatStart) -> Result<(), String> {
     if leaders != 1 {
         return Err(format!("群里必须且只能有 1 个 Leader，当前有 {leaders} 个"));
     }
-    for (i, m) in job.members.iter().enumerate() {
-        if job.members[..i].iter().any(|o| o.name == m.name) {
-            return Err(format!("成员名字「{}」重复了", m.name));
-        }
-        if job.members[..i].iter().any(|o| o.cli == m.cli) {
-            return Err(format!("群里 {} 重复了", m.cli.label()));
-        }
-    }
-    Ok(())
+    crate::config::validate_instances(&job.members).map_err(|e| e.to_string())
 }
 
 /// 事件出口：桌面应用走 AppHandle，测试里收进内存向量。
@@ -575,7 +587,7 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
     let (mut rounds, mut calls, mut sender, mut message, mut current, previously_elapsed) =
         match retry {
             Some(call) => {
-                let Some(member) = job.members.iter().find(|m| m.cli == call.agent) else {
+                let Some(member) = job.members.iter().find(|m| call.matches(m)) else {
                     say(&sink, &gid, "存档里找不到需要重试的成员。", true);
                     set_state(&sink, &gid, SessionState::Error);
                     return;
@@ -592,7 +604,12 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
                 }
                 (call.rounds, call.calls, call.sender, call.message, name, call.elapsed)
             }
-            None => (0, 0, "你".into(), job.task.clone(), leader.clone(), Duration::ZERO),
+            None => {
+                let target=mention::extract_target(&job.task)
+                    .and_then(|token|resolve_name(&job,&token).ok())
+                    .filter(|name|by_name.contains_key(name.as_str())).unwrap_or_else(||leader.clone());
+                (0,0,"你".into(),job.task.clone(),target,Duration::ZERO)
+            },
         };
     let elapsed = || previously_elapsed.saturating_add(t0.elapsed());
     let mut pause_announced = false;
@@ -670,8 +687,9 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
         };
         let kind = spec.cli;
         let fail = |text: String, calls, native_stopped| {
-            say(&sink, &gid, text, true);
+            say(&sink, &gid, agent::diagnosis::describe(&text), true);
             set_retryable_failure(&sink, &job, RetryCall {
+                instance_id: spec.instance_id.clone(),
                 agent: kind,
                 sender: sender.clone(),
                 message: message.clone(),
@@ -688,6 +706,7 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
         emit(
             &sink,
             GroupEvent::Turn {
+                member: current.clone(), target: None,
                 group_id: gid.clone(),
                 from: kind,
                 to: None,
@@ -699,6 +718,7 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
                         Box::new(RetryCheckpoint {
                             job: job.clone(),
                             call: RetryCall {
+                                instance_id: spec.instance_id.clone(),
                                 agent: kind,
                                 sender: sender.clone(),
                                 message: message.clone(),
@@ -730,8 +750,11 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
         };
         let body = if is_leader {
             let mut body = prompt::leader_prompt(&job.task, &incoming, calls + 1, job.max_calls);
-            if !job.native_clients && job.members.len() >= 3 && job.max_calls.saturating_sub(call_number) >= 3 && rounds < job.max_rounds {
+            let available = job.members.iter().filter(|m| !m.is_leader && (!job.native_clients ||
+                matches!(m.cli,AgentKind::Codex | AgentKind::Dsh))).count();
+            if available >= 2 && job.max_calls.saturating_sub(call_number) >= 3 && rounds < job.max_rounds {
                 body.push_str(prompt::parallel_leader_rules());
+                if job.native_clients { body.push_str("\n原生并行只派给 Codex 和 DeepSeek 的实例，使用完整实例名。"); }
             }
             body
         } else {
@@ -756,6 +779,7 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
             let continuation = (reply.is_some() || claude_resume.is_some()).then(|| Box::new(RetryCheckpoint {
                 job: job.clone(),
                 call: RetryCall {
+                    instance_id: spec.instance_id.clone(),
                     agent: kind, sender: sender.clone(), message: message.clone(), rounds,
                     calls: call_number, elapsed: elapsed(), completed_reply: reply, claude_resume,
                 },
@@ -910,7 +934,12 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
             continue;
         }
 
-        let routing = mention::route(&current, &answer, &members);
+        let routed = match mention::extract_target(&answer).map(|name|resolve_name(&job,&name)){
+            Some(Err(note))=>{say(&sink,&gid,note,true);set_state(&sink,&gid,SessionState::Stopped);return;}
+            Some(Ok(name))=>format!("@{name}"),
+            None=>answer.clone(),
+        };
+        let routing = mention::route(&current, &routed, &members);
         if let Some(note) = routing.note {
             say(&sink, &gid, note, false);
         }
@@ -919,6 +948,7 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
             emit(
                 &sink,
                 GroupEvent::Turn {
+                    member: current.clone(), target: None,
                     group_id: gid.clone(),
                     from: kind,
                     to: None,
@@ -941,6 +971,7 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
         emit(
             &sink,
             GroupEvent::Turn {
+                member: current.clone(), target: Some(target.clone()),
                 group_id: gid.clone(),
                 from: kind,
                 to: Some(target_kind),
@@ -961,7 +992,11 @@ fn read_headless_reply(adapter: &dyn agent::AgentAdapter, out: &process::RunOutp
     if out.timed_out {
         anyhow::bail!("已用完本次可用时间（{:.1} 秒），已终止进程树。", req.timeout.as_secs_f64());
     }
-    let answer = adapter.extract_final(out)?;
+    let extracted = adapter.extract_final(out);
+    if (out.exit != Some(0) || extracted.is_err()) && let Some(hint)=extracted.as_ref().err().and_then(|e|agent::diagnosis::hint(&e.to_string())).or_else(||agent::diagnosis::hint(&out.stderr)) {
+        anyhow::bail!("【诊断】{hint}");
+    }
+    let answer = extracted?;
     if out.exit != Some(0) {
         anyhow::bail!("退出码 {:?}", out.exit);
     }
@@ -974,6 +1009,7 @@ mod tests {
 
     fn spec(name: &str, cli: AgentKind, leader: bool) -> MemberSpec {
         MemberSpec {
+            instance_id: name.into(),
             name: name.into(),
             cli,
             is_leader: leader,
@@ -1178,6 +1214,23 @@ mod tests {
     }
 
     #[test]
+    fn instance_routing_and_legacy_names() {
+        let mut j=job(vec![spec("Codex",AgentKind::Codex,true),spec("DeepSeek-1",AgentKind::Dsh,false),spec("DeepSeek-2",AgentKind::Dsh,false)]);
+        assert!(validate(&j).is_ok());
+        assert!(resolve_name(&j,"DeepSeek").is_err());
+        assert_eq!(resolve_name(&j,"deepseek-2").unwrap(),"DeepSeek-2");
+        j.members.pop();
+        assert_eq!(resolve_name(&j,"DeepSeek").unwrap(),"DeepSeek-1");
+        j.members[1].cli=AgentKind::Codex;
+        j.members[0].name="Codex-1".into();
+        j.members[1].name="Codex-2".into();
+        assert!(validate(&j).is_ok());
+        assert!(resolve_name(&j,"Codex").is_err());
+        j.members[1].instance_id=j.members[0].instance_id.clone();
+        assert!(validate(&j).is_err());
+    }
+
+    #[test]
     fn validates_parallel_members_and_reserves_the_summary_call() {
         let job = job(vec![
             spec("Leader", AgentKind::Claude, true),
@@ -1191,6 +1244,8 @@ mod tests {
         assert!(parallel::parse_plan(&plan.replace("Right", "Left"), &job, 1, 1).is_err());
         assert!(parallel::parse_plan(&plan.replace("Right", "Leader"), &job, 1, 1).is_err());
     }
+
+    mod instances;
 
     #[cfg(windows)]
     #[tokio::test]
@@ -1216,7 +1271,7 @@ mod tests {
         if phase == "before" {
             ws.ensure_layout("test").unwrap();
             let mut members = vec![spec("Leader", AgentKind::Claude, true),
-                spec("Left", AgentKind::Codex, false), spec("Right", AgentKind::Dsh, false)];
+                spec("Left", AgentKind::Dsh, false), spec("Right", AgentKind::Dsh, false)];
             for (i, name) in [(1, "left"), (2, "right")] {
                 let path = root.join(format!("{name}.cmd"));
                 std::fs::write(&path, format!("@echo off\r\necho once>>{name}.txt\r\necho {{\"type\":\"final\",\"text\":\"new-result\"}}\r\n")).unwrap();
@@ -1226,13 +1281,13 @@ mod tests {
             chat.workspace = root.display().to_string();
             let mut recorder = Recorder::start("g1", &ws, &chat).unwrap();
             let tasks = ["Left", "Right"].into_iter().map(|name| ParallelTask {
-                delivery: None, started_ms: None, elapsed_ms: None, previous_dirs: vec![],
+                instance_id: name.into(), native: None, delivery: None, started_ms: None, elapsed_ms: None, previous_dirs: vec![],
                 id: name.into(), member: name.into(), task: name.into(), state: ParallelState::Running,
                 attempt: 1, log: None, detail: None, reply: None, output_seq: None,
             }).collect();
             assert!(recorder.record(&GroupEvent::Parallel {group_id:"g1".into(),tasks,calls:3}).is_none());
             assert!(recorder.record(&GroupEvent::Message {group_id:"g1".into(),from:"Left".into(),
-                agent:Some(AgentKind::Codex),role:Some("member"),text:"saved-result".into(),meta:None,error:false}).is_none());
+                agent:Some(AgentKind::Dsh),role:Some("member"),text:"saved-result".into(),meta:None,error:false}).is_none());
             return;
         }
         let (mut recorder,chat,tasks,_,mut calls,_) = Recorder::open_batch("g1").unwrap();
@@ -1593,6 +1648,7 @@ mod tests {
         job.native_clients = true;
         job.max_calls = 1;
         let result = RetryCall {
+            instance_id: String::new(),
             agent: AgentKind::Codex,
             sender: "你".into(),
             message: job.task.clone(),

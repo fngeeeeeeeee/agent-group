@@ -2,8 +2,8 @@ import { useState } from "react";
 import { Button } from "@astryxdesign/core/Button";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { Layout } from "@astryxdesign/core/Layout";
-import { AGENTS, workspaceLocked } from "../types";
-import type { AgentKind, Group } from "../types";
+import { workspaceLocked } from "../types";
+import type { Group } from "../types";
 import { Stack } from "../ui/Avatar";
 import { joinedKinds } from "./AgentRow";
 import { LABEL } from "./SessionBar";
@@ -13,7 +13,7 @@ type Props = {
   group: Group;
   title: string;
   memberCount: number;
-  leader?: AgentKind;
+  leader?: string;
   onPickWorkspace: () => void;
   onOpenMembers: () => void;
   onRename: (name: string) => void;
@@ -71,7 +71,7 @@ export default function GroupHeader({
         </button>
       </div>
       <button className="chat-head-right" onClick={onOpenMembers} aria-label="成员"
-        title={leader ? `成员管理 · ${AGENTS[leader].name} 是 Leader` : "成员管理"}>
+        title={leader ? `成员管理 · ${leader} 是 Leader` : "成员管理"}>
         <Stack kinds={joinedKinds(group.members)} />
         <span className="member-count">{memberCount ? `${memberCount} 位成员 · ${LABEL[group.session]}` : "添加成员"}</span>
       </button>
