@@ -384,7 +384,13 @@ Two environment-dependent Rust tests are skipped by default. Live accounts and d
 
 Every push and pull request runs the frontend build and the Node and Rust tests. Pushes to `main` and manual runs of [Windows CI](https://github.com/fngeeeeeeeee/agent-group/actions/workflows/windows.yml) also package a Windows x64 build after the checks pass.
 
-Open the successful run for your commit and download `agent-group-windows-x64-<commit SHA>` under **Artifacts** within 14 days. Extract the standalone EXE, NSIS installer and `SHA256SUMS.txt`, then compare the hashes with `Get-FileHash *.exe` in PowerShell. These builds are unsigned. The workflow does not publish GitHub Releases.
+Open the successful run for your commit and download `agent-group-windows-x64-<commit SHA>` under **Artifacts** within 14 days. Extract the standalone EXE, NSIS installer and `SHA256SUMS.txt`, then compare the hashes with `Get-FileHash *.exe` in PowerShell. These builds are unsigned.
+
+### Publishing a Windows preview
+
+1. Update the app version together in `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `src-tauri/Cargo.lock`. CI checks these on every run. Wait for main to pass.
+2. When ready to publish, create and push a new tag on the verified commit. Use lowercase `v` followed by the exact three-part version, for example `v0.1.2`. Leave existing tags in place.
+3. Check [Releases](https://github.com/fngeeeeeeeee/agent-group/releases) for the pre-release with both executables and checksums. Only a new version tag push publishes a preview. Branch pushes, pull requests and manual builds never publish. Check for existing drafts or releases before retrying a failed publication.
 
 > **Rebuild with `build -- --no-bundle` after any Rust command change**, otherwise you run a
 > stale executable. The release profile enables `panic = "abort"`, `strip` and `lto`: builds

@@ -10,21 +10,32 @@ permissions:
 
 concurrency:
   group: windows-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 jobs:
   windows:
     runs-on: windows-2025
     timeout-minutes: 60
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      digest: ${{ steps.upload.outputs.artifact-digest }}
     env:
       CARGO_INCREMENTAL: '0'
       CARGO_PROFILE_TEST_DEBUG: '0'
       CARGO_TERM_COLOR: always
-      BUILD_WINDOWS: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+      BUILD_WINDOWS: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && !github.event.deleted && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+
+      - name: Verify application versions and preview tags
+        run: |
+          if ($env:GITHUB_REF -clike 'refs/tags/v*') {
+            python scripts/check-release.py "$env:GITHUB_REF_NAME"
+          } else {
+            python scripts/check-release.py
+          }
 
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
@@ -67,6 +78,7 @@ jobs:
         run: ./scripts/package-windows.ps1
 
       - name: Upload Windows x64 build
+        id: upload
         if: env.BUILD_WINDOWS == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -75,3 +87,46 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
+
+  preview:
+    needs: windows
+    if: github.event_name == 'push' && github.event.created && !github.event.deleted && startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-2025
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      # No checkout or execution of packaged code in the write-enabled job.
+      - name: Verify archive and publish Windows preview
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ needs.windows.outputs.artifact_id }}
+          DIGEST: ${{ needs.windows.outputs.digest }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:GITHUB_REF_NAME
+          $repo = $env:GITHUB_REPOSITORY
+          if ($tag -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Invalid version tag' }
+          if ($env:ARTIFACT_ID -notmatch '^[0-9]+$') { throw 'Missing build artifact' }
+          # PowerShell 7.4+ preserves native binary stdout on redirection.
+          gh api "repos/$repo/actions/artifacts/$env:ARTIFACT_ID/zip" > build.zip
+          if ($LASTEXITCODE -or (Get-FileHash build.zip).Hash -ne ($env:DIGEST -replace '^sha256:', '')) {
+            throw 'Downloaded archive does not match the verified build'
+          }
+          Expand-Archive -LiteralPath build.zip -DestinationPath assets
+          Set-Location assets
+          $files = @('agent-group.exe', "agent-group_$($tag.Substring(1))_x64-setup.exe")
+          $expected = foreach ($file in $files) {
+            "$((Get-FileHash -LiteralPath $file).Hash.ToLowerInvariant())  $file"
+          }
+          if (((Get-Content SHA256SUMS.txt) -join "`n") -cne ($expected -join "`n")) {
+            throw 'Release asset checksum mismatch'
+          }
+          $commit = gh api "repos/$repo/commits/refs/tags/$tag" --jq .sha
+          if ($LASTEXITCODE -or $commit -ne $env:GITHUB_SHA) { throw 'Tag missing or moved' }
+          gh release create $tag @files SHA256SUMS.txt --repo $repo --verify-tag --prerelease --latest=false --generate-notes `
+            --title "Agent Group $tag · Windows x64 预发布版" `
+            --notes "Windows x64 未签名预览版。可下载 setup.exe 安装或直接使用 agent-group.exe。请用 Get-FileHash 与 SHA256SUMS.txt 核对。"
+          if ($LASTEXITCODE) { throw 'Release creation failed. Check existing releases and drafts before retrying.' }

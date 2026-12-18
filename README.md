@@ -354,7 +354,13 @@ cargo test                                     # Rust 测试
 
 每次推送和拉取请求都会运行前端构建、Node 和 Rust 测试。推送到 `main` 或手动运行 [Windows CI](https://github.com/fngeeeeeeeee/agent-group/actions/workflows/windows.yml) 时，检查通过后还会打包 Windows x64 版本。
 
-打开对应提交的成功运行记录，在 **Artifacts** 下载 `agent-group-windows-x64-<提交哈希>`。压缩包保留 14 天，含独立 EXE、NSIS 安装包和 `SHA256SUMS.txt`。解压后可用 PowerShell 的 `Get-FileHash *.exe` 对照校验。构建未签名，不会自动发布到 Releases。
+打开对应提交的成功运行记录，在 **Artifacts** 下载 `agent-group-windows-x64-<提交哈希>`。压缩包保留 14 天，含独立 EXE、NSIS 安装包和 `SHA256SUMS.txt`。解压后可用 PowerShell 的 `Get-FileHash *.exe` 对照校验。构建未签名。
+
+### 发布 Windows 预览版
+
+1. 在同一提交中同步 `package.json`、`package-lock.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` 和 `src-tauri/Cargo.lock` 的应用版本。每次 CI 都会检查这些版本。等待 main 构建通过。
+2. 仅在确定要公开发布时，给验收过的提交创建新标签并推送。标签为小写 `v` 加三段数字，须与应用版本完全相同，例如 `v0.1.2`。不要移动现有标签。
+3. 打开 [Releases](https://github.com/fngeeeeeeeee/agent-group/releases) 核对预发布版的 EXE、安装包和校验文件。只有新标签推送才会触发预发布，普通分支、PR 和手动构建都不会发布。发布失败时先检查同名草稿和现有版本，避免重复上传。
 
 > **改过任何 Rust 命令后必须重新执行 `build -- --no-bundle`**，否则运行的是旧 exe。
 > release profile 启用了 `panic = "abort"`、`strip` 与 `lto`：编译较慢，任何 panic 会让进程以
