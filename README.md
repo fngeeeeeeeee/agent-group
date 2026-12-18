@@ -348,7 +348,13 @@ cargo check
 cargo test                                     # Rust 测试
 ```
 
-截至 2026-12-16：Rust **94 项常规测试**通过（另有 2 项依赖本机环境的测试默认跳过，其中 `installed_windows_clients` 单独运行通过），Node **17 项**通过；前端与 Windows release 构建通过。界面另用无头 Edge 在 940 / 960 / 1180 / 1440 像素宽度检查过。真实模型与桌面交互验收仍需人工完成。
+2026-12-18 本地通过前端构建、107 项 Rust 测试和 18 项 Node 测试。另有 2 项依赖本机环境的 Rust 测试默认跳过。真实账号和桌面接管仍需单独验收。
+
+### Windows 自动构建
+
+每次推送和拉取请求都会运行前端构建、Node 和 Rust 测试。推送到 `main` 或手动运行 [Windows CI](https://github.com/fngeeeeeeeee/agent-group/actions/workflows/windows.yml) 时，检查通过后还会打包 Windows x64 版本。
+
+打开对应提交的成功运行记录，在 **Artifacts** 下载 `agent-group-windows-x64-<提交哈希>`。压缩包保留 14 天，含独立 EXE、NSIS 安装包和 `SHA256SUMS.txt`。解压后可用 PowerShell 的 `Get-FileHash *.exe` 对照校验。构建未签名，不会自动发布到 Releases。
 
 > **改过任何 Rust 命令后必须重新执行 `build -- --no-bundle`**，否则运行的是旧 exe。
 > release profile 启用了 `panic = "abort"`、`strip` 与 `lto`：编译较慢，任何 panic 会让进程以

@@ -377,11 +377,14 @@ cargo check
 cargo test                                     # Rust tests
 ```
 
-As of 2026-12-16: **94 regular Rust tests** pass (two environment-dependent tests are skipped
-by default; `installed_windows_clients` passes when run separately), **17 Node tests** pass,
-and the frontend and Windows release builds succeed. The interface was also checked with
-headless Edge at 940 / 960 / 1180 / 1440 px widths. Real model calls and desktop interaction
-still need manual verification.
+The frontend build, 107 Rust tests and 18 Node tests passed locally on 2026-12-18.
+Two environment-dependent Rust tests are skipped by default. Live accounts and desktop takeover require separate verification.
+
+### Windows builds
+
+Every push and pull request runs the frontend build and the Node and Rust tests. Pushes to `main` and manual runs of [Windows CI](https://github.com/fngeeeeeeeee/agent-group/actions/workflows/windows.yml) also package a Windows x64 build after the checks pass.
+
+Open the successful run for your commit and download `agent-group-windows-x64-<commit SHA>` under **Artifacts** within 14 days. Extract the standalone EXE, NSIS installer and `SHA256SUMS.txt`, then compare the hashes with `Get-FileHash *.exe` in PowerShell. These builds are unsigned. The workflow does not publish GitHub Releases.
 
 > **Rebuild with `build -- --no-bundle` after any Rust command change**, otherwise you run a
 > stale executable. The release profile enables `panic = "abort"`, `strip` and `lto`: builds
