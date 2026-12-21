@@ -6,6 +6,7 @@ import type { DemoCtl, DemoEmit } from "./demo";
 import { MOCK_CLIS, MOCK_GROUPS } from "./mock";
 import {
   AGENTS,
+  KINDS,
   DEFAULT_LIMITS,
   EMPTY_BOARD,
   EMPTY_USAGE,
@@ -190,7 +191,8 @@ export function useGroups() {
     [patch, pushMsg],
   );
 
-  const detect = useCallback(async () => {    setDetecting(true);
+  const detect = useCallback(async () => {
+    setDetecting(true);
     try {
       const list = await api.detectClis();
       setClis(list);
@@ -201,6 +203,10 @@ export function useGroups() {
       const target = activeIdRef.current;
       if (target) say(target, text);
     } catch (e) {
+      setClis(KINDS.map(kind => ({
+        kind, label: AGENTS[kind].name, program: null, version: null,
+        ok: false, detail: "未能获取本机检测结果，请重新检测。", scanFailed: true,
+      })));
       const target = activeIdRef.current;
       if (target) say(target, `检测失败：${String(e)}`, true);
     } finally {

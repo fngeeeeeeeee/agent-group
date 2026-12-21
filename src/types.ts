@@ -10,6 +10,7 @@ export const AGENTS: Record<AgentKind, { name: string; cli: string; color: strin
 };
 
 export type CliStatus = {
+  scanFailed?: boolean;
   account?: string | null;
   kind: AgentKind;
   label: string;

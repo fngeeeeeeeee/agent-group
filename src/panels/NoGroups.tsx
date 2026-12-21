@@ -1,7 +1,8 @@
 import { Button } from "@astryxdesign/core/Button";
 import { IconPlus } from "../ui/icons";
 import { IS_TAURI } from "../api";
-import { AGENTS, type CliStatus } from "../types";
+import ConnectionCheck from "./ConnectionCheck";
+import type { CliStatus } from "../types";
 
 type Props = {
   clis: CliStatus[];
@@ -27,14 +28,11 @@ export default function NoGroups({ onCreate, error, clis, detecting, onDetect }:
       </p>
       {IS_TAURI && !error && (
         <section className="ag-setup" aria-live="polite">
-          {(["codex", "dsh"] as const).map(kind => {
-            const info = clis.find(c => c.kind === kind);
-            return <div key={kind}>
-              <strong>{AGENTS[kind].name}</strong> · {detecting ? "检测中…" : info?.version || (info?.ok ? "CLI 已找到" : "待配置")}
-              {!detecting && <div>{info?.account || info?.detail || "请重新检测"}</div>}
-              {!detecting && info?.program && <details><summary>{info.ok ? "使用路径" : "最后尝试的路径"}</summary>{info.program}</details>}
-            </div>;
-          })}
+          <strong>连接诊断</strong>
+          {detecting ? <div>正在查找本机工具…</div> :
+            (["codex", "dsh"] as const).map(kind =>
+              <ConnectionCheck key={kind} home kind={kind} info={clis.find(c => c.kind === kind)} />
+            )}
           <Button label="重新检测" variant="secondary" size="sm" isLoading={detecting} onClick={onDetect} />
         </section>
       )}

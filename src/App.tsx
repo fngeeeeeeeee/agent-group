@@ -207,6 +207,7 @@ export default function App() {
           key={a.id}
           title={g.activeTitle}
           clis={g.clis}
+          detecting={g.detecting} onDetect={() => void g.detect()}
           members={a.members}
           runtime={a.runtime}
           current={a.turn?.member} tasks={a.parallelTasks} locked={workspaceLocked(a)}

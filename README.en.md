@@ -199,6 +199,8 @@ At startup and on rescan, the app checks distinct candidates in order. If none w
 
 In these builds, use “选路径” when creating a group or managing members to select the installed `Codex.exe` or `DeepSeek Harness.exe`. The app looks for the bundled CLI in that installation and saves its path after a successful version check. If discovery fails, select the CLI directly.
 
+In source builds, connection diagnostics appear on the empty home screen and in group creation and member management. Copy a report for each tool with only its name, path source, check type, status and reason category. Capability checks do not call a model. Only the explicit account and model test consumes quota and can mark a connection as verified. Rescanning or changing paths clears that result.
+
 > “验证账号” is **user-triggered**: it sends one fixed message through the DeepSeek account
 > route from a temporary directory, **consuming quota**; Harness may keep that test session.
 > Startup and automatic detection never call a model.
