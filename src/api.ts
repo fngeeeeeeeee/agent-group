@@ -32,13 +32,14 @@ export function agentCapabilities(kind: AgentKind, verify: boolean, path?: strin
 
 export async function pickCliPath(kind: AgentKind, currentPath?: string | null) {
   const picked = await open({
-    title: "选择 CLI 可执行文件",
+    title: kind === "codex" ? "选择 Codex.exe 桌面程序或 Codex CLI"
+      : kind === "dsh" ? "选择 DeepSeek Harness.exe 或 dsh 命令行程序"
+      : "选择 CLI 可执行文件",
     defaultPath: currentPath ?? undefined,
-    filters: [{ name: "CLI 可执行文件", extensions: ["exe", "cmd", "bat", "com"] }],
+    filters: [{ name: "可执行文件", extensions: ["exe", "cmd", "bat", "com"] }],
   });
   if (typeof picked !== "string") return null;
-  const account = await invoke<string | null>("check_cli_path", { path: picked, kind });
-  return { path: picked, account };
+  return invoke<{ path: string; account: string | null }>("check_cli_path", { path: picked, kind });
 }
 
 export function loadConfig(): Promise<Config> {

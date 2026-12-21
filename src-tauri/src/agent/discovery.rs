@@ -63,6 +63,35 @@ fn desktop_cli(kind: AgentKind, dir: &Path) -> Option<PathBuf> {
     }
 }
 
+// Resolve only inside the chosen installation. Never substitute a different copy on PATH.
+pub(crate) fn selected_cli(kind: AgentKind, path: &Path) -> Result<PathBuf, String> {
+    if !path.is_absolute() || !path.is_file() {
+        return Err("所选程序不存在，请重新选择。".into());
+    }
+    let dir = path.parent().ok_or("无法读取程序目录")?;
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    if name.eq_ignore_ascii_case("DeepSeek Harness.exe") {
+        if kind != AgentKind::Dsh {
+            return Err("所选程序是 DeepSeek Harness，请在 DeepSeek 成员中选择。".into());
+        }
+        return desktop_cli(kind, dir).ok_or_else(||
+            "此安装目录未找到 dsh。请在 Harness 菜单启用「管理 dsh 命令」，再重新检测或直接选择 dsh.cmd。".into());
+    }
+    // Standalone Codex CLI and its Electron desktop client share a filename.
+    if name.eq_ignore_ascii_case("codex.exe") {
+        if kind != AgentKind::Codex {
+            return Err("请在 Codex 成员中选择此程序。".into());
+        }
+        if let Some(cli) = desktop_cli(kind, dir) {
+            return Ok(cli);
+        }
+        if dir.join("resources/app.asar").is_file() || dir.join("chrome_elf.dll").is_file() {
+            return Err("此 Codex 桌面版未找到内置 CLI，请安装 Codex CLI 并直接选择 codex.exe 或 codex.cmd。".into());
+        }
+    }
+    Ok(path.to_owned())
+}
+
 fn expanded_dir(dir: &Path, get: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
     let mut parts = dir.to_str()?.split('%');
     let mut value = String::from(parts.next()?);
@@ -304,6 +333,48 @@ mod tests {
             .status()
             .unwrap();
         assert!(status.success() && root.join("passed").is_file());
+    }
+
+    #[test]
+    fn desktop_selection_resolves_sibling_cli_and_rejects_wrong_member() {
+        let temp = tempfile::tempdir().unwrap();
+        for (kind, other, gui, cli) in [
+            (
+                AgentKind::Codex,
+                AgentKind::Dsh,
+                "Codex.exe",
+                "resources/codex.exe",
+            ),
+            (
+                AgentKind::Dsh,
+                AgentKind::Codex,
+                "DeepSeek Harness.exe",
+                "resources/runtime/cli/bin/dsh.cmd",
+            ),
+        ] {
+            let root = temp.path().join("工具 安装").join(kind.exe_name());
+            let app = root.join(gui);
+            let file = root.join(cli);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(&app, []).unwrap();
+            fs::write(root.join("resources/app.asar"), []).unwrap();
+            assert!(selected_cli(kind, &app).is_err());
+            fs::write(&file, []).unwrap();
+            assert_eq!(selected_cli(kind, &app).unwrap(), file);
+            assert_eq!(selected_cli(kind, &file).unwrap(), file);
+            assert!(selected_cli(other, &app).is_err());
+        }
+    }
+
+    #[test]
+    fn manual_cli_selection_preserves_standalone_files() {
+        let temp = tempfile::tempdir().unwrap();
+        for name in ["codex.exe", "codex.cmd", "custom.bat"] {
+            let file = temp.path().join(name);
+            assert!(selected_cli(AgentKind::Codex, &file).is_err());
+            fs::write(&file, []).unwrap();
+            assert_eq!(selected_cli(AgentKind::Codex, &file).unwrap(), file);
+        }
     }
 
     #[test]

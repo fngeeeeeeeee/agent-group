@@ -117,6 +117,7 @@ export default function AgentRow({
                 className="ag-minibtn"
                 disabled={picking || checking}
                 aria-label={`选择 ${meta.name} CLI 路径`}
+                title={kind === "codex" || kind === "dsh" ? "可选桌面程序或 CLI，验证后保存 CLI 路径" : "选择 CLI 文件"}
                 onClick={() => void choosePath()}
               >
                 {picking ? "检测中…" : cliPath ? "换路径" : "选路径"}

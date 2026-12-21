@@ -23,7 +23,7 @@ export default function NoGroups({ onCreate, error, clis, detecting, onDetect }:
     <div className="ag-empty">
       <h2 className="ag-empty-title">{IS_TAURI ? "连接本机 Agent" : "先拉个群"}</h2>
       <p className="ag-empty-lede">
-        安装并登录任意一个工具就能开始。发起群聊时可手动选择 CLI 路径。
+        安装并登录任意一个工具就能开始。发起群聊时可选 CLI 路径，Codex 和 DeepSeek Harness 也可直接选桌面程序。
       </p>
       {IS_TAURI && !error && (
         <section className="ag-setup" aria-live="polite">

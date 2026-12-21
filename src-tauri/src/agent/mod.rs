@@ -8,6 +8,8 @@ pub(crate) mod readiness;
 pub(crate) mod diagnosis;
 #[cfg(windows)]
 mod discovery;
+#[cfg(windows)]
+pub(crate) use discovery::selected_cli;
 
 use std::path::PathBuf;
 use std::time::Duration;

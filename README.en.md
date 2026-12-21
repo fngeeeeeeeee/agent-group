@@ -195,6 +195,8 @@ build is needed to use it. The previous `v0.1.0` stays on the Releases page for 
 
 In source builds after v0.1.1 on Windows, if the usual locations fail, rescanning also checks the saved system and user PATH, custom npm prefixes, pnpm, WinGet and common user tool directories. Registered desktop installations are checked for bundled CLIs.
 
+In these builds, use “选路径” when creating a group or managing members to select the installed `Codex.exe` or `DeepSeek Harness.exe`. The app looks for the bundled CLI in that installation and saves its path after a successful version check. If discovery fails, select the CLI directly.
+
 > “验证账号” is **user-triggered**: it sends one fixed message through the DeepSeek account
 > route from a temporary directory, **consuming quota**; Harness may keep that test session.
 > Startup and automatic detection never call a model.

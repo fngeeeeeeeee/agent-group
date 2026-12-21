@@ -68,19 +68,29 @@ pub async fn agent_capabilities(kind: AgentKind, path: Option<String>, model: Op
     agent::readiness::capabilities(kind, path.as_deref(), model, verify).await
 }
 
+#[derive(Serialize)]
+pub struct CheckedCli {
+    path: String,
+    account: Option<String>,
+}
+
 #[tauri::command]
-pub async fn check_cli_path(path: String, kind: Option<AgentKind>) -> Result<Option<String>, String> {
+pub async fn check_cli_path(path: String, kind: AgentKind) -> Result<CheckedCli, String> {
     let path = PathBuf::from(path);
+    #[cfg(windows)]
+    let path = agent::selected_cli(kind, &path)?;
+    #[cfg(not(windows))]
     if !path.is_absolute() || !path.is_file() {
         return Err("请选择一个存在的 CLI 可执行文件".into());
     }
+    let resolved = path.to_str().ok_or("无法读取 CLI 路径")?.to_owned();
     process::check_cli_version(&path)
         .await
-        .map_err(|e| format!("{e:#}"))?;
-    match kind {
-        Some(kind) => Ok(agent::readiness::describe(kind, &path).await),
-        None => Ok(None),
-    }
+        .map_err(|e| format!("CLI 版本检查失败（{resolved}）：{e:#}"))?;
+    Ok(CheckedCli {
+        path: resolved,
+        account: agent::readiness::describe(kind, &path).await,
+    })
 }
 
 #[tauri::command]
