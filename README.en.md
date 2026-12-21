@@ -13,15 +13,15 @@ Turn the AI command-line tools installed on your machine into a team that actual
 [![Windows](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D4?logo=windows&logoColor=white)](#)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 
-[![Download Windows installer](https://img.shields.io/badge/Download-Windows%20x64%20installer-2ea44f?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/fngeeeeeeeee/agent-group/releases/download/v0.1.1/agent-group_0.1.1_x64-setup.exe)
-[![Release](https://img.shields.io/badge/Release-v0.1.1%20preview-7c8cff?style=for-the-badge)](https://github.com/fngeeeeeeeee/agent-group/releases/tag/v0.1.1)
+[![Download Windows installer](https://img.shields.io/badge/Download-Windows%20x64%20installer-2ea44f?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/fngeeeeeeeee/agent-group/releases/download/v0.1.2/agent-group_0.1.2_x64-setup.exe)
+[![Release](https://img.shields.io/badge/Release-v0.1.2%20preview-7c8cff?style=for-the-badge)](https://github.com/fngeeeeeeeee/agent-group/releases/tag/v0.1.2)
 
 <sub>English · [简体中文](./README.md)</sub>
 
 </div>
 
 > [!WARNING]
-> `v0.1.1` is a **pre-release**. The installer is **unsigned**, so Windows SmartScreen will
+> `v0.1.2` is a **pre-release**. The installer is **unsigned**, so Windows SmartScreen will
 > block it once (“More info → Run anyway”). Back up `%APPDATA%\agent-group` and your group
 > working directories before upgrading.
 
@@ -85,7 +85,7 @@ recovery.
 - **Three-column workspace**: groups / conversation / task board, with a run log at the bottom.
   Column widths, run-log height and theme are remembered.
 - **Task board** tracks progress by task item; run limits can be expanded at the bottom.
-- **Task Center** (source build, not included in the v0.1.1 installer) shows assignments, elapsed time and logs by attempt. Stop one parallel task and retry it manually after the others finish. Logs may contain sensitive data.
+- **Task Center** shows assignments, elapsed time and logs by attempt. Stop one parallel task and retry it manually after the others finish. Logs may contain sensitive data.
 - **Run log** offers pause, resume, stop and retry; parallel batches can be reviewed item by
   item; native client takeover, hand-back and conflict confirmation live here too. Clicking a
   past call scrolls to its message.
@@ -168,18 +168,18 @@ existing uncommitted change in the main directory it **pauses the summary**. Com
 
 ## Download and install
 
-**[⬇ Download the Windows x64 installer (v0.1.1 preview, ~3.5 MB)](https://github.com/fngeeeeeeeee/agent-group/releases/download/v0.1.1/agent-group_0.1.1_x64-setup.exe)**
+**[⬇ Download the Windows x64 installer (v0.1.2 preview, ~3.5 MB)](https://github.com/fngeeeeeeeee/agent-group/releases/download/v0.1.2/agent-group_0.1.2_x64-setup.exe)**
 
 | Item | Value |
 |---|---|
-| Installer | `agent-group_0.1.1_x64-setup.exe` (3,475,050 bytes) |
-| SHA-256 | `6c49e1727b0f9d4dfaf0d1261e2fc36acc7fa31ffc2bee5635b909bddab15c7b` |
+| Installer | `agent-group_0.1.2_x64-setup.exe` |
+| SHA-256 | [SHA256SUMS.txt](https://github.com/fngeeeeeeeee/agent-group/releases/download/v0.1.2/SHA256SUMS.txt) |
 | Platform | Windows 10 / 11 x64 |
 | Signing | Unsigned (SmartScreen will warn) |
 | Runtime | WebView2 (bundled on Windows 11; may need an install on Windows 10) |
 
 The installer contains only the app — **no model accounts**. No Rust toolchain or frontend
-build is needed to use it. The previous `v0.1.0` stays on the Releases page for rollback.
+build is needed to use it. The previous `v0.1.1` stays on the Releases page for rollback.
 
 ### Prepare at least one local CLI (logged in)
 
@@ -188,18 +188,18 @@ build is needed to use it. The previous `v0.1.0` stays on the Releases page for 
   `codex login status` (no quota checks).
 - **DeepSeek Harness** — install and sign in on the desktop. If `dsh` is not detected, enable
   “管理 dsh 命令” in the Harness menu, or point at
-  `<Harness install dir>\resources\runtime\cli\bin\dsh.cmd` (not the desktop executable).
+  `<Harness install dir>\resources\runtime\cli\bin\dsh.cmd`.
   Ordinary group chats use the local account route — no API key and no desktop plugin needed.
 - **Claude Code / Antigravity** — adapted and detected; the most heavily tested platforms on
   Windows x64 so far are Codex and DeepSeek Harness.
 
-In source builds after v0.1.1 on Windows, if the usual locations fail, rescanning also checks the saved system and user PATH, custom npm prefixes, pnpm, WinGet and common user tool directories. Registered desktop installations are checked for bundled CLIs.
+On Windows, if the usual locations fail, rescanning also checks the saved system and user PATH, custom npm prefixes, pnpm, WinGet and common user tool directories. Registered desktop installations are checked for bundled CLIs.
 
 At startup and on rescan, the app checks distinct candidates in order. If none work, Windows PowerShell looks for installation directories using running clients, Store packages, and desktop or Start menu shortcuts. Shortcuts are never launched. The first CLI that passes `--version` is kept in memory for automatic use. Explicit member paths take priority. If PowerShell is unavailable, select a path manually. A successful version check does not verify account or model access.
 
-In these builds, use “选路径” when creating a group or managing members to select the installed `Codex.exe` or `DeepSeek Harness.exe`. The app looks for the bundled CLI in that installation and saves its path after a successful version check. If discovery fails, select the CLI directly.
+Use “选路径” when creating a group or managing members to select the installed `Codex.exe` or `DeepSeek Harness.exe`. The app looks for the bundled CLI in that installation and saves its path after a successful version check. If discovery fails, select the CLI directly.
 
-In source builds, connection diagnostics appear on the empty home screen and in group creation and member management. Copy a report for each tool with only its name, path source, check type, status and reason category. Capability checks do not call a model. Only the explicit account and model test consumes quota and can mark a connection as verified. Rescanning or changing paths clears that result.
+Connection diagnostics appear on the empty home screen and in group creation and member management. Copy a report for each tool with only its name, path source, check type, status and reason category. Capability checks do not call a model. Only the explicit account and model test consumes quota and can mark a connection as verified. Rescanning or changing paths clears that result.
 
 > “验证账号” is **user-triggered**: it sends one fixed message through the DeepSeek account
 > route from a temporary directory, **consuming quota**; Harness may keep that test session.
@@ -233,7 +233,7 @@ In source builds, connection diagnostics appear on the empty home screen and in 
 | `@并行` + a structured task list | Dispatch to several members at once (requires at least two members besides the Leader) |
 | `@done` | The Leader closes the round |
 
-**Multiple instances in source builds** (not included in the v0.1.1 installer). Select Codex as Leader and add DeepSeek, then click “增加一个 DeepSeek” twice. Each group supports four members including the Leader. Rename instances in member management. Use `@DeepSeek-2` on the first line to address a specific member or ask the Leader to dispatch distinct tasks with `@并行`. Calls share account limits and may queue.
+**Multiple instances**. Select Codex as Leader and add DeepSeek, then click “增加一个 DeepSeek” twice. Each group supports four members including the Leader. Rename instances in member management. Use `@DeepSeek-2` on the first line to address a specific member or ask the Leader to dispatch distinct tasks with `@并行`. Calls share account limits and may queue.
 
 “检测能力” checks local capabilities without sending a model prompt. “验证账号和模型” sends one CLI test message and consumes quota. For native mode, [configure the Harness plugin](scripts/deepseek-desktop-smoke.md) before dispatch. Use Task Center to take over and hand back individual tasks. Keep the same takeover setting when recovering an archived batch.
 
@@ -267,7 +267,7 @@ npm install
 
 # NSIS installer (downloads the NSIS toolchain on first run)
 .\scripts\tauri.cmd build -- --bundles nsis
-# Output: src-tauri\target\release\bundle\nsis\agent-group_0.1.1_x64-setup.exe
+# Output: src-tauri\target\release\bundle\nsis\agent-group_0.1.2_x64-setup.exe
 ```
 
 `scripts\tauri.cmd` uses the current user's Rust environment (`CARGO_HOME` or
@@ -418,7 +418,7 @@ Open the successful run for your commit and download `agent-group-windows-x64-<c
 | Native client takeover | Inspect / take over / hand back the same task in vendor clients | Integrated; tested with Codex and DeepSeek, Claude Code and Antigravity pending |
 | DeepSeek desktop dispatch | Harness plugin submit, approval hints, extra instructions, stop, per-turn hand-back | Backend flow passes; real sidebar UI verification pending |
 | Interface redesign | Dark / light themes, glass panels, avatars, bubbles, running-state motion | Done, shipped in v0.1.1 |
-| Windows distribution | CLI discovery, account hints, empty-home onboarding, NSIS installer | Done; v0.1.1 pre-release published |
+| Windows distribution | CLI discovery, account hints, empty-home onboarding, NSIS installer | Done; v0.1.2 pre-release published |
 | Phase 5 wrap-up | Clean-machine install / upgrade / uninstall verification, code signing | Pending |
 | Further enhancements | Standalone task panel, error taxonomy, file diff preview, chat search, log cleanup | Pending |
 
