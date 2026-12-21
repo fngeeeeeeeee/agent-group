@@ -195,6 +195,8 @@ build is needed to use it. The previous `v0.1.0` stays on the Releases page for 
 
 In source builds after v0.1.1 on Windows, if the usual locations fail, rescanning also checks the saved system and user PATH, custom npm prefixes, pnpm, WinGet and common user tool directories. Registered desktop installations are checked for bundled CLIs.
 
+At startup and on rescan, the app checks distinct candidates in order. If none work, Windows PowerShell looks for installation directories using running clients, Store packages, and desktop or Start menu shortcuts. Shortcuts are never launched. The first CLI that passes `--version` is kept in memory for automatic use. Explicit member paths take priority. If PowerShell is unavailable, select a path manually. A successful version check does not verify account or model access.
+
 In these builds, use “选路径” when creating a group or managing members to select the installed `Codex.exe` or `DeepSeek Harness.exe`. The app looks for the bundled CLI in that installation and saves its path after a successful version check. If discovery fails, select the CLI directly.
 
 > “验证账号” is **user-triggered**: it sends one fixed message through the DeepSeek account

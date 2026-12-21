@@ -9,6 +9,10 @@ pub(crate) mod diagnosis;
 #[cfg(windows)]
 mod discovery;
 #[cfg(windows)]
+mod automatic;
+#[cfg(windows)]
+pub(crate) use automatic::detect as detect_automatic;
+#[cfg(windows)]
 pub(crate) use discovery::selected_cli;
 
 use std::path::PathBuf;
@@ -64,7 +68,7 @@ pub fn resolve_adapter(kind: AgentKind, override_path: Option<&str>) -> Result<B
 pub(crate) fn find_cli(kind: AgentKind) -> Option<PathBuf> {
     #[cfg(windows)]
     if matches!(kind, AgentKind::Codex | AgentKind::Dsh) {
-        return discovery::locate(kind);
+        return automatic::locate(kind);
     }
     crate::process::which(kind.exe_name())
 }
