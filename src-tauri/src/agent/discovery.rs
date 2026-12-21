@@ -1,5 +1,5 @@
 //! Resolve local Windows installations without decoding OEM console output.
-use super::{AgentKind, desktop_dsh};
+use super::AgentKind;
 use std::{
     env, fs,
     path::{Path, PathBuf},
@@ -42,17 +42,161 @@ fn bundled(kind: AgentKind, dir: &Path) -> Option<PathBuf> {
         }
         AgentKind::Dsh => ["DeepSeek Harness", "DeepSeek", "deepseek-harness"]
             .iter()
-            .find_map(|name| {
-                let app = dir.join(name);
-                if !app.join("DeepSeek Harness.exe").is_file() {
-                    return None;
-                }
-                launcher(&app.join("resources/runtime/cli/bin"), "dsh")
-            }),
+            .find_map(|name| desktop_cli(kind, &dir.join(name))),
         _ => None,
     }
 }
 
+// Never launch the desktop GUI as a CLI, even when both are named Codex.exe.
+fn desktop_cli(kind: AgentKind, dir: &Path) -> Option<PathBuf> {
+    if !dir.is_absolute() {
+        return None;
+    }
+    match kind {
+        AgentKind::Dsh if dir.join("DeepSeek Harness.exe").is_file() => {
+            launcher(&dir.join("resources/runtime/cli/bin"), "dsh")
+        }
+        AgentKind::Codex if dir.join("Codex.exe").is_file() => {
+            launcher(&dir.join("resources"), "codex")
+        }
+        _ => None,
+    }
+}
+
+fn expanded_dir(dir: &Path, get: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
+    let mut parts = dir.to_str()?.split('%');
+    let mut value = String::from(parts.next()?);
+    while let Some(key) = parts.next() {
+        if key.is_empty() || key.eq_ignore_ascii_case("PATH") {
+            return None;
+        }
+        value.push_str(get(key)?.to_str()?);
+        value.push_str(parts.next()?);
+    }
+    let path = PathBuf::from(value);
+    path.is_absolute().then_some(path)
+}
+
+fn saved_launcher(
+    name: &str,
+    path: &std::ffi::OsStr,
+    get: impl Fn(&str) -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    env::split_paths(path).find_map(|dir| {
+        let dir = expanded_dir(&dir, &get)?;
+        // Do not contact network shares when probing additional registry entries.
+        #[cfg(windows)]
+        if !matches!(dir.components().next(), Some(std::path::Component::Prefix(p))
+            if matches!(p.kind(), std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_)))
+        {
+            return None;
+        }
+        launcher(&dir, name)
+    })
+}
+
+// A running GUI retains the PATH it inherited before a new CLI was installed.
+#[cfg(windows)]
+fn saved_path(name: &str) -> Option<PathBuf> {
+    use winreg::{RegKey, enums::*};
+    for (hive, key) in [
+        (
+            HKEY_LOCAL_MACHINE,
+            r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment",
+        ),
+        (HKEY_CURRENT_USER, "Environment"),
+    ] {
+        let Ok(vars) = RegKey::predef(hive).open_subkey_with_flags(key, KEY_READ) else {
+            continue;
+        };
+        let Ok(path) = vars.get_value::<String, _>("Path") else {
+            continue;
+        };
+        if let Some(cli) = saved_launcher(name, path.as_ref(), |key| {
+            env::var_os(key).map(PathBuf::from)
+        }) {
+            return Some(cli);
+        }
+    }
+    None
+}
+
+#[cfg(windows)]
+fn registered_desktop(kind: AgentKind) -> Option<PathBuf> {
+    use winreg::{RegKey, enums::*};
+
+    // The Windows installer records custom install locations even without PATH registration.
+    for hive in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+        let root = RegKey::predef(hive);
+        for view in [KEY_WOW64_64KEY, KEY_WOW64_32KEY] {
+            let Ok(apps) = root.open_subkey_with_flags(
+                r"Software\Microsoft\Windows\CurrentVersion\Uninstall",
+                KEY_READ | view,
+            ) else {
+                continue;
+            };
+            for name in apps.enum_keys().flatten() {
+                let Ok(app) = apps.open_subkey(name) else {
+                    continue;
+                };
+                let Ok(display) = app.get_value::<String, _>("DisplayName") else {
+                    continue;
+                };
+                let names: &[&str] = match kind {
+                    AgentKind::Dsh => &["DeepSeek Harness"],
+                    AgentKind::Codex => &["Codex", "OpenAI Codex"],
+                    _ => return None,
+                };
+                if !names.iter().any(|name| display.eq_ignore_ascii_case(name)) {
+                    continue;
+                }
+                let location = app
+                    .get_value::<String, _>("InstallLocation")
+                    .ok()
+                    .map(|s| PathBuf::from(s.trim().trim_matches('"')));
+                let icon = app
+                    .get_value::<String, _>("DisplayIcon")
+                    .ok()
+                    .and_then(|s| {
+                        Path::new(s.trim().trim_end_matches(",0").trim_matches('"'))
+                            .parent()
+                            .map(Path::to_owned)
+                    });
+                for dir in [location, icon].into_iter().flatten() {
+                    if let Some(cli) = desktop_cli(kind, &dir) {
+                        return Some(cli);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn extra_bins(kind: AgentKind, folder: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
+    let name = kind.exe_name();
+    for key in ["NPM_CONFIG_PREFIX", "PNPM_HOME"] {
+        if let Some(cli) = folder(key).and_then(|dir| launcher(&dir, name)) {
+            return Some(cli);
+        }
+    }
+    if let Some(cli) =
+        folder("LOCALAPPDATA").and_then(|dir| launcher(&dir.join("Microsoft/WinGet/Links"), name))
+    {
+        return Some(cli);
+    }
+    let home = folder("USERPROFILE")?;
+    let private_bin = match kind {
+        AgentKind::Codex => ".codex/bin",
+        AgentKind::Dsh => ".dsh/bin",
+        _ => return None,
+    };
+    [".local/bin", private_bin, ".bun/bin", "scoop/shims"]
+        .iter()
+        .find_map(|sub| launcher(&home.join(sub), name))
+}
+
+#[cfg(windows)]
 pub(super) fn locate(kind: AgentKind) -> Option<PathBuf> {
     let name = kind.exe_name();
     let path = env::var_os("PATH").unwrap_or_default();
@@ -66,9 +210,25 @@ pub(super) fn locate(kind: AgentKind) -> Option<PathBuf> {
         .or_else(|| launcher(&folder("APPDATA")?.join("npm"), name))
         .or_else(|| match kind {
             AgentKind::Codex => bundled(kind, &folder("LOCALAPPDATA")?),
-            AgentKind::Dsh => desktop_dsh()
-                .or_else(|| bundled(kind, &folder("LOCALAPPDATA")?.join("Programs")))
-                .or_else(|| bundled(kind, &folder("ProgramFiles")?)),
+            AgentKind::Dsh => registered_desktop(kind),
+            _ => None,
+        })
+        .or_else(|| {
+            let roots = [
+                folder("LOCALAPPDATA").map(|dir| dir.join("Programs")),
+                folder("ProgramFiles"),
+                folder("ProgramFiles(x86)"),
+            ];
+            roots.into_iter().flatten().find_map(|dir| match kind {
+                AgentKind::Codex => desktop_cli(kind, &dir.join("Codex")),
+                AgentKind::Dsh => bundled(kind, &dir),
+                _ => None,
+            })
+        })
+        .or_else(|| saved_path(name))
+        .or_else(|| extra_bins(kind, folder))
+        .or_else(|| match kind {
+            AgentKind::Codex => registered_desktop(kind),
             _ => None,
         })
 }
@@ -144,6 +304,78 @@ mod tests {
             .status()
             .unwrap();
         assert!(status.success() && root.join("passed").is_file());
+    }
+
+    #[test]
+    fn saved_path_expansion_requires_absolute_resolved_directories() {
+        let root = tempfile::tempdir().unwrap();
+        let get = |key: &str| (key == "USERPROFILE").then(|| root.path().to_owned());
+        assert_eq!(
+            expanded_dir(Path::new("%USERPROFILE%/工具 集"), get),
+            Some(root.path().join("工具 集"))
+        );
+        for bad in ["relative/bin", "%PATH%", "%MISSING%/bin", "%USERPROFILE"] {
+            assert!(expanded_dir(Path::new(bad), get).is_none());
+        }
+    }
+
+    #[test]
+    fn saved_path_skips_unresolved_and_missing_entries() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = env::join_paths(["%UNKNOWN%", "%ROOT%/missing", "%ROOT%/工具 目录"]).unwrap();
+        let get = |key: &str| (key == "ROOT").then(|| temp.path().to_owned());
+        assert!(saved_launcher("dsh", &path, get).is_none());
+        let cli = temp.path().join("工具 目录/dsh.cmd");
+        fs::create_dir_all(cli.parent().unwrap()).unwrap();
+        fs::write(&cli, []).unwrap();
+        assert_eq!(saved_launcher("dsh", &path, get), Some(cli));
+    }
+
+    #[test]
+    fn finds_custom_prefix_and_user_bins_without_path() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("用户 乙");
+        let prefix = root.path().join("自定义 npm");
+        let folder = |key: &str| match key {
+            "USERPROFILE" => Some(home.clone()),
+            "NPM_CONFIG_PREFIX" => Some(prefix.clone()),
+            _ => None,
+        };
+        let codex = prefix.join("codex.cmd");
+        let dsh = home.join(".dsh/bin/dsh.exe");
+        let local = home.join(".local/bin/codex.exe");
+        for file in [&codex, &dsh, &local] {
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, []).unwrap();
+        }
+        assert_eq!(extra_bins(AgentKind::Codex, folder), Some(codex.clone()));
+        assert_eq!(extra_bins(AgentKind::Dsh, folder), Some(dsh));
+        fs::remove_file(codex).unwrap();
+        assert_eq!(extra_bins(AgentKind::Codex, folder), Some(local));
+    }
+
+    #[test]
+    fn custom_install_requires_both_gui_and_bundled_cli() {
+        let temp = tempfile::tempdir().unwrap();
+        for (kind, gui, cli) in [
+            (AgentKind::Codex, "Codex.exe", "resources/codex.exe"),
+            (
+                AgentKind::Dsh,
+                "DeepSeek Harness.exe",
+                "resources/runtime/cli/bin/dsh.exe",
+            ),
+        ] {
+            let dir = temp.path().join("自定义 安装").join(kind.exe_name());
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join(gui), []).unwrap();
+            assert!(desktop_cli(kind, &dir).is_none());
+            let file = dir.join(cli);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(&file, []).unwrap();
+            assert_eq!(desktop_cli(kind, &dir), Some(file));
+            fs::remove_file(dir.join(gui)).unwrap();
+            assert!(desktop_cli(kind, &dir).is_none());
+        }
     }
 
     #[test]

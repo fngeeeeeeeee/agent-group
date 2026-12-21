@@ -193,6 +193,8 @@ build is needed to use it. The previous `v0.1.0` stays on the Releases page for 
 - **Claude Code / Antigravity** — adapted and detected; the most heavily tested platforms on
   Windows x64 so far are Codex and DeepSeek Harness.
 
+In source builds after v0.1.1 on Windows, if the usual locations fail, rescanning also checks the saved system and user PATH, custom npm prefixes, pnpm, WinGet and common user tool directories. Registered desktop installations are checked for bundled CLIs.
+
 > “验证账号” is **user-triggered**: it sends one fixed message through the DeepSeek account
 > route from a temporary directory, **consuming quota**; Harness may keep that test session.
 > Startup and automatic detection never call a model.

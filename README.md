@@ -176,6 +176,8 @@ flowchart LR
 - **DeepSeek Harness** —— 安装并在桌面端登录。若自动探测找不到 `dsh`，可在 Harness 菜单里启用「管理 dsh 命令」，或手动选择 `<Harness 安装目录>\resources\runtime\cli\bin\dsh.cmd`（**不是**桌面程序本身）。普通群聊走本机账号路由，无需 API Key，也无需桌面插件。
 - **Claude Code / Antigravity** —— 已适配并能被探测；当前在 Windows x64 上实测最多的是 Codex 与 DeepSeek Harness。
 
+源码版（v0.1.1 安装包尚未包含）在 Windows 下若常规位置未找到 CLI，点「重新检测」也会检查系统和用户保存的 PATH、自定义 npm 前缀、pnpm、WinGet 和部分用户工具目录。安装在自定义位置的桌面应用会根据注册表记录查找内置 CLI。
+
 > 「验证账号」会**由你主动触发**：在临时目录向 DeepSeek 账号路由发送一条固定消息，**会消耗额度**，Harness 可能保留该测试会话。启动与自动检测都不会调用模型。
 
 > 原生客户端接管是可选功能，需要另行[配置 Harness 插件](scripts/deepseek-desktop-smoke.md)。检测到配置标记并不代表插件在线。
