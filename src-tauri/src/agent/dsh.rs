@@ -23,6 +23,38 @@ const ACCOUNT_ROUTE_PATCH: &str = "\
 - id: llm-deepseek\n  disabled: true\n\
 - id: agent-default-model\n  config:\n    provider: deepseek-account\n    model: deepseek-flash\n";
 
+/// Use the same provider overlay as a real call, but disable both task entry points.
+pub(super) async fn stored_login(program: &std::path::Path) -> Option<bool> {
+    let dir = tempfile::tempdir().ok()?;
+    let module = dir.path().join("status.mjs");
+    let patch = dir.path().join("check.yml");
+    fs::write(&module, include_str!("dsh-status.mjs")).ok()?;
+    let name = serde_json::to_string(&module.to_str()?.replace('\\', "/")).ok()?;
+    let overlay = format!("{ACCOUNT_ROUTE_PATCH}\
+- id: headless-startup\n  disabled: true\n\
+- id: headless-runner\n  disabled: true\n\
+- insert:\n    - id: agent-group-account-status\n      name: {name}\n");
+    fs::write(&patch, overlay).ok()?;
+    let spec = CommandSpec {
+        program: program.to_owned(),
+        args: vec!["--profile".into(), "headless".into(), "--patch".into(), patch.into_os_string()],
+        cwd: dir.path().to_owned(),
+        stdin_data: None,
+    };
+    let output = crate::process::status_output(&spec).await.ok()?;
+    if !output.status.success() { return None; }
+    parse_login(std::str::from_utf8(&output.stdout).ok()?)
+}
+
+fn parse_login(output: &str) -> Option<bool> {
+    let mut values = output.lines().filter_map(|line| line.strip_prefix("AG_DSH_STATUS="));
+    match (values.next(), values.next()) {
+        (Some("credential-stored"), None) => Some(true),
+        (Some("signed-out"), None) => Some(false),
+        _ => None,
+    }
+}
+
 fn account_route_patch() -> Result<PathBuf> {
     let dir = std::env::temp_dir().join("agent-group-dsh");
     fs::create_dir_all(&dir).context("无法创建 DeepSeek CLI 配置临时目录")?;
@@ -152,6 +184,23 @@ fn tail(s: &str, n: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn login_only_accepts_one_known_result() {
+        assert_eq!(super::parse_login("AG_DSH_STATUS=credential-stored\r\n"), Some(true));
+        assert_eq!(super::parse_login("AG_DSH_STATUS=signed-out"), Some(false));
+        for text in ["", "AG_DSH_STATUS=unknown", "user@example.com", "AG_DSH_STATUS=signed-out\nAG_DSH_STATUS=credential-stored"] {
+            assert_eq!(super::parse_login(text), None);
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "local Harness status only, no model call"]
+    async fn installed_harness_login_state() {
+        let path = crate::agent::find_cli(crate::config::AgentKind::Dsh).expect("missing dsh");
+        let status = super::stored_login(&path).await.expect("status unavailable");
+        println!("Harness local sign-in stored: {status}");
+    }
+
     use super::*;
     use std::time::Duration;
 

@@ -39,7 +39,11 @@ export async function pickCliPath(kind: AgentKind, currentPath?: string | null) 
     filters: [{ name: "可执行文件", extensions: ["exe", "cmd", "bat", "com"] }],
   });
   if (typeof picked !== "string") return null;
-  return invoke<{ path: string; account: string | null }>("check_cli_path", { path: picked, kind });
+  return checkCliPath(kind, picked);
+}
+
+export function checkCliPath(kind: AgentKind, path: string) {
+  return invoke<{ path: string; account: string | null }>("check_cli_path", { path, kind });
 }
 
 export function loadConfig(): Promise<Config> {

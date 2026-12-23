@@ -14,6 +14,17 @@ test("an available launcher and a logged-in user are not a model verification", 
   assert.equal(diagnose("dsh", { ...info, account: "请先登录 Harness" }, false).state, "ready");
 });
 
+test("Harness distinguishes stored login, signed out, unsupported status and verification", () => {
+  const stored = "已识别 Harness 本地登录，模型权限待验证";
+  const dsh = { ...info, account: stored };
+  assert.equal(diagnose("dsh", dsh, false).state, "stored");
+  assert.equal(diagnose("dsh", dsh, true).state, "pending");
+  assert.equal(diagnose("dsh", dsh, true, "当前 dsh 环境未登录").state, "login");
+  assert.equal(diagnose("dsh", dsh, true, null, {action:"inspect",ok:true,message:"CLI 版本检测通过 · "+stored}).state,"stored");
+  assert.equal(diagnose("dsh", dsh, false, null, failed("网络或服务")).state, "failed");
+  assert.doesNotMatch(diagnose("dsh", {...info, account:null}, false).hint, /请先登录|重新登录/);
+});
+
 test("missing, stale, timeout and unavailable detection are distinguished", () => {
   const bad = { ...info, ok: false };
   assert.equal(diagnose("codex", undefined, false).state, "pending");
@@ -38,7 +49,7 @@ test("provider errors have specific recovery guidance", () => {
     assert.equal(result.reason, reason);
     assert.ok(result.hint.length > 5);
   }
-  assert.equal(diagnose("dsh", info, false, null, failed("账号登录 · 重新登录")).state, "login");
+  assert.equal(diagnose("dsh", info, false, null, failed("账号登录 · 重新登录")).state, "expired");
 });
 
 test("reports never interpolate path, model, account, provider output or log contents", () => {

@@ -699,7 +699,7 @@ button.run { text-align: left; }
   border-radius: 50%;
   background: var(--signal, var(--tx-3));
 }
-.ag-connection [data-state="verified"] { --signal: var(--ok); }
+.ag-connection [data-state="stored"], .ag-connection [data-state="verified"] { --signal: var(--ok); }
 .ag-connection [data-state="ready"] { --signal: var(--accent); }
 .ag-connection :is([data-state="login"], [data-state="path"]) { --signal: var(--warn); }
 .ag-connection :is([data-state="failed"], [data-state="scan"]) { --signal: var(--err); }

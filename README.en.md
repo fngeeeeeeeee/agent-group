@@ -201,6 +201,8 @@ At startup and on rescan, the app checks distinct candidates in order. If none w
 
 Use “选路径” when creating a group or managing members to select the installed `Codex.exe` or `DeepSeek Harness.exe`. The app looks for the bundled CLI in that installation and saves its path after a successful version check. If discovery fails, select the CLI directly.
 
+The current source build checks for a saved local DeepSeek Harness login at startup without sending a model request. You can send messages immediately. Model access and quota remain unverified. If the desktop app is signed in but the check reports signed out, select that installation’s DeepSeek Harness.exe in member settings, check the Windows user and DSH_HOME, then rescan. Older versions and timeouts can leave the status unknown. You can still send messages.
+
 Connection diagnostics appear on the empty home screen and in group creation and member management. Copy a report for each tool with only its name, path source, check type, status and reason category. Capability checks do not call a model. Only the explicit account and model test consumes quota and can mark a connection as verified. Rescanning or changing paths clears that result.
 
 > “验证账号” is **user-triggered**: it sends one fixed message through the DeepSeek account
@@ -405,8 +407,8 @@ cargo check
 cargo test                                     # Rust tests
 ```
 
-The frontend build, 123 Rust tests and 26 Node tests passed locally on 2026-12-23.
-Two environment-dependent Rust tests are skipped by default. Live accounts and desktop takeover require separate verification.
+The frontend build, 124 Rust tests and 27 Node tests passed locally on 2026-12-23.
+Three environment-dependent Rust tests are skipped by default. Live accounts and desktop takeover require separate verification.
 
 ### Windows builds
 

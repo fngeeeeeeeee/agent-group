@@ -5,7 +5,7 @@ export type Check = { action: "inspect" | "verify"; ok: boolean; message: string
 
 const labels = {
   pending: "待检测", missing: "未检测到", path: "路径异常", login: "未登录",
-  ready: "已检测", verified: "已验证", failed: "连接失败", scan: "检测失败",
+  stored: "已识别本地登录", expired: "登录需确认", ready: "已检测", verified: "已验证", failed: "连接失败", scan: "检测失败",
 };
 type State = keyof typeof labels;
 
@@ -28,7 +28,7 @@ export function diagnose(kind: Tool, info: CliStatus | undefined, manual: boolea
     ({ state, label: labels[state], reason, hint });
   const login = () => result("login", "账号登录", kind === "codex"
     ? "在终端运行 codex login，选择 ChatGPT 登录，再检测能力。"
-    : "在 DeepSeek Harness 桌面端重新登录后验证账号。");
+    : "当前 dsh 未找到登录。若 Harness 已登录，请选该客户端的 DeepSeek Harness.exe，核对 Windows 用户和 DSH_HOME 后重新检测。");
   const path = () => result("path", "启动或版本检查失败", manual
     ? "检查所选文件是否仍可运行，或点「用自动」恢复自动查找。"
     : "检查安装是否完整，重新检测或在成员设置里选择程序。");
@@ -37,6 +37,9 @@ export function diagnose(kind: Tool, info: CliStatus | undefined, manual: boolea
   }
   if (check && !check.ok) {
     const msg = check.message;
+    if (kind === "dsh" && /账号登录|登录失效|登录过期/.test(msg)) {
+      return result("expired", "账号登录", "本次账号验证未通过。请在 Harness 确认当前账号仍可用，并核对所选客户端。");
+    }
     if (/未登录|账号登录|登录失效/.test(msg)) return login();
     if (/CLI 路径|CLI 版本检测失败|无法启动 CLI|程序或文件路径/.test(msg)) return path();
     if (/无效的模型名称/.test(msg)) return result("failed", "模型权限", fixes["模型权限"]);
@@ -66,7 +69,10 @@ export function diagnose(kind: Tool, info: CliStatus | undefined, manual: boolea
     if (auth?.includes("已使用 ChatGPT")) return result("ready", "ChatGPT 已登录", "已使用 ChatGPT 登录，模型权限待验证。");
     return result("ready", "登录状态未知", fixes["登录状态未知"]);
   }
-  return result("ready", "账号待验证", "请先登录 DeepSeek Harness，再验证账号和模型。");
+  if (auth?.startsWith("已识别 Harness 本地登录")) {
+    return result("stored", "本地登录已保存", "可直接发消息。模型权限和额度尚未验证。");
+  }
+  return result("ready", "登录状态未知", "暂时无法确认 Harness 登录状态。可直接发消息，或手动验证账号和模型。");
 }
 
 // Only emit fixed categories. CLI output, paths, model names and account text stay local.

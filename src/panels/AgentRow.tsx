@@ -1,9 +1,19 @@
 import ConnectionCheck from "./ConnectionCheck";
 import { Avatar } from "../ui/Avatar";
-import { useState } from "react";
-import { IS_TAURI, pickCliPath } from "../api";
+import { useEffect, useState } from "react";
+import { IS_TAURI, checkCliPath, pickCliPath } from "../api";
 import { AGENTS } from "../types";
 import type { AgentKind, AgentRuntime, CliStatus, MemberConfig } from "../types";
+
+// Multiple instances can share one saved launcher. Keep only in-flight checks.
+const pending = new Map<string, ReturnType<typeof checkCliPath>>();
+function inspectHarness(path: string) {
+  const existing = pending.get(path);
+  if (existing) return existing;
+  const check = checkCliPath("dsh", path).finally(() => pending.delete(path));
+  pending.set(path, check);
+  return check;
+}
 
 type Props = {
   kind: AgentKind;
@@ -42,10 +52,30 @@ export default function AgentRow({
   const meta = AGENTS[kind];
   const [picking, setPicking] = useState(false);
   const [pathError, setPathError] = useState("");
-  const [manual, setManual] = useState<{path: string; account: string | null} | null>(null);
+  const [manual, setManual] = useState<{path: string; account: string | null; info?: CliStatus} | null>(null);
   const [checking, setChecking] = useState(false);
   const [selection, setSelection] = useState(0);
-  const account = cliPath ? (manual?.path === cliPath ? manual.account : null) : status?.account;
+  const [inspecting, setInspecting] = useState(false);
+  const sameLauncher = kind === "dsh" && status?.ok && cliPath === status.program;
+  const inspected = manual && manual.path === cliPath && (kind !== "dsh" || manual.info === status);
+  const account = cliPath ? (inspected ? manual.account : sameLauncher ? status?.account : null) : status?.account;
+  useEffect(() => {
+    if (!IS_TAURI || kind !== "dsh" || !cliPath || sameLauncher || inspected) {
+      setInspecting(false);
+      return;
+    }
+    let current = true;
+    setInspecting(true);
+    setPathError("");
+    inspectHarness(cliPath).then(result => {
+      if (current) setManual({path: cliPath, account: result.account, info: status});
+    }).catch(() => {
+      if (!current) return;
+      setManual(null);
+      setPathError("无法检测已保存的 Harness 路径，请检查程序或改用自动检测。");
+    }).finally(() => { if (current) setInspecting(false); });
+    return () => { current = false; };
+  }, [cliPath, kind, sameLauncher, status, inspected]);
   const usable = Boolean(cliPath || status?.ok);
   const off = disabled ?? !usable;
   const sub =
@@ -61,7 +91,7 @@ export default function AgentRow({
     try {
       const selected = await pickCliPath(kind, cliPath);
       if (selected) {
-        setManual(selected);
+        setManual({...selected, info: status});
         setSelection(value => value + 1);
         onCliPathChange?.(selected.path);
       }
@@ -153,9 +183,9 @@ export default function AgentRow({
       )}
       {IS_TAURI && (kind === "dsh" || kind === "codex") && live !== "running" ? (
         <div className="ag-account">
-          <ConnectionCheck key={JSON.stringify([kind, cliPath, model, selection])}
+          {inspecting ? <span role="status">正在识别 Harness 本地登录…</span> : <ConnectionCheck key={JSON.stringify([kind, cliPath, model, selection])}
             kind={kind} info={status} path={cliPath} account={account} model={model}
-            disabled={picking} onBusy={setChecking} />
+            disabled={picking} onBusy={setChecking} />}
         </div>
       ) : account && <div className="ag-account">{account}</div>}
       {pathError && <p className="ag-agent-path-error" role="alert">{pathError}</p>}

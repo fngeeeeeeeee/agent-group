@@ -494,6 +494,17 @@ pub async fn check_cli_version(program: &Path) -> Result<()> {
     version_of(program).await.map(|_| ())
 }
 
+/// Run a status-only probe without a log and close its process tree on timeout.
+pub(crate) async fn status_output(spec: &CommandSpec) -> Result<std::process::Output> {
+    let job = job::Job::new()?;
+    let child = build_command(spec)
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()?;
+    job.assign(child.id().context("无法获取检测进程")?)?;
+    Ok(tokio::time::timeout(Duration::from_secs(10), child.wait_with_output()).await??)
+}
+
 pub(crate) async fn probe_output(program: &Path, args: &[&str]) -> Result<std::process::Output> {
     let spec = CommandSpec {
         program: program.to_path_buf(),

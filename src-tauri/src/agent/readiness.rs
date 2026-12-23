@@ -50,7 +50,12 @@ pub(crate) async fn describe(kind: AgentKind, path: &Path) -> Option<String> {
             } else {
                 "未发现桌面插件配置，普通群聊无需插件"
             };
-            Some(format!("请先登录 Harness，再手动验证账号。{plugin}"))
+            let status = match super::dsh::stored_login(path).await {
+                Some(true) => "已识别 Harness 本地登录，模型权限待验证",
+                Some(false) => "当前 dsh 环境未登录，请核对 Harness 安装位置和用户目录",
+                None => "Harness 登录状态未知，可直接发消息或手动验证",
+            };
+            Some(format!("{status}。{plugin}"))
         }
         _ => None,
     }
