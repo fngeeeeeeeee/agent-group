@@ -8,6 +8,12 @@ pub(crate) mod readiness;
 pub(crate) mod diagnosis;
 #[cfg(windows)]
 mod discovery;
+#[cfg(windows)]
+mod automatic;
+#[cfg(windows)]
+pub(crate) use automatic::detect as detect_automatic;
+#[cfg(windows)]
+pub(crate) use discovery::selected_cli;
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -62,43 +68,9 @@ pub fn resolve_adapter(kind: AgentKind, override_path: Option<&str>) -> Result<B
 pub(crate) fn find_cli(kind: AgentKind) -> Option<PathBuf> {
     #[cfg(windows)]
     if matches!(kind, AgentKind::Codex | AgentKind::Dsh) {
-        return discovery::locate(kind);
+        return automatic::locate(kind);
     }
     crate::process::which(kind.exe_name())
-}
-
-#[cfg(windows)]
-fn desktop_dsh() -> Option<PathBuf> {
-    use winreg::{RegKey, enums::*};
-
-    // The Windows installer records custom install locations even without PATH registration.
-    for hive in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
-        let root = RegKey::predef(hive);
-        for view in [KEY_WOW64_64KEY, KEY_WOW64_32KEY] {
-            let Ok(apps) = root.open_subkey_with_flags(
-                r"Software\Microsoft\Windows\CurrentVersion\Uninstall", KEY_READ | view,
-            ) else { continue };
-            for name in apps.enum_keys().flatten() {
-                let Ok(app) = apps.open_subkey(name) else { continue };
-                if !app.get_value::<String, _>("DisplayName").is_ok_and(|n| n.eq_ignore_ascii_case("DeepSeek Harness")) {
-                    continue;
-                }
-                let Some(dir) = app.get_value::<String, _>("InstallLocation").ok()
-                    .map(|s| PathBuf::from(s.trim().trim_matches('"')))
-                    .filter(|p| p.is_absolute() && p.is_dir())
-                    .or_else(|| {
-                        let icon: String = app.get_value("DisplayIcon").ok()?;
-                        let icon = icon.trim().trim_end_matches(",0").trim_matches('"');
-                        PathBuf::from(icon).parent().map(|p| p.to_owned())
-                    }) else { continue };
-                let cli = dir.join("resources/runtime/cli/bin/dsh.cmd");
-                if dir.is_absolute() && dir.join("DeepSeek Harness.exe").is_file() && cli.is_file() {
-                    return Some(cli);
-                }
-            }
-        }
-    }
-    None
 }
 
 pub(crate) fn missing_cli(kind: AgentKind) -> String {

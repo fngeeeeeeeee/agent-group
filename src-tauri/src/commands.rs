@@ -28,39 +28,46 @@ pub struct CliStatus {
 
 const ALL_KINDS: [AgentKind; 4] = [AgentKind::Claude, AgentKind::Codex, AgentKind::Agy, AgentKind::Dsh];
 
-/// 探测本机四个 CLI；版本号跑一次 `--version`，失败不影响返回结构。
+/// 并发探测本机四个 CLI，Windows 上的 Codex 和 DeepSeek 可逐项回退。
 #[tauri::command]
 pub async fn detect_clis() -> Vec<CliStatus> {
-    let mut out = Vec::with_capacity(ALL_KINDS.len());
+    static DETECTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _guard = DETECTING.lock().await;
+    let hints = tokio::sync::OnceCell::new();
+    let [claude, codex, agy, dsh] = ALL_KINDS;
+    let (a, b, c, d) = tokio::join!(
+        detect_one(claude, &hints), detect_one(codex, &hints),
+        detect_one(agy, &hints), detect_one(dsh, &hints)
+    );
+    vec![a, b, c, d]
+}
 
-    for kind in ALL_KINDS {
-        let program = agent::find_cli(kind);
-
-        let (version, detail, ok) = match &program {
-            None => (None, agent::missing_cli(kind), false),
-            Some(path) => match process::version_of(path).await {
-                Ok(Some(version)) => (Some(version.clone()), version, true),
-                Ok(None) => (None, "版本检查通过，CLI 未输出版本号".into(), true),
-                Err(error) => (None, format!("版本检查失败：{error:#}"), false),
-            },
-        };
-
-        let account = match &program {
-            Some(path) if ok => agent::readiness::describe(kind, path).await,
-            _ => None,
-        };
-        out.push(CliStatus {
-            account,
-            kind,
-            label: kind.label().to_string(),
-            program: program.map(|p| p.display().to_string()),
-            version,
-            ok,
-            detail,
-        });
+async fn detect_one(kind: AgentKind, _hints: &tokio::sync::OnceCell<String>) -> CliStatus {
+    let (program, result) = match kind {
+        #[cfg(windows)]
+        AgentKind::Codex | AgentKind::Dsh => agent::detect_automatic(kind, _hints).await,
+        _ => {
+            let program = agent::find_cli(kind);
+            let result = match &program {
+                Some(path) => process::version_of(path).await.map_err(|e| format!("版本检查失败：{e:#}")),
+                None => Err(agent::missing_cli(kind)),
+            };
+            (program, result)
+        }
+    };
+    let (version, detail, ok) = match result {
+        Ok(Some(version)) => (Some(version.clone()), version, true),
+        Ok(None) => (None, "版本检查通过，CLI 未输出版本号".into(), true),
+        Err(error) => (None, error, false),
+    };
+    let account = match &program {
+        Some(path) if ok => agent::readiness::describe(kind, path).await,
+        _ => None,
+    };
+    CliStatus {
+        account, kind, label: kind.label().to_string(),
+        program: program.map(|p| p.display().to_string()), version, ok, detail,
     }
-
-    out
 }
 
 #[tauri::command]
@@ -68,19 +75,29 @@ pub async fn agent_capabilities(kind: AgentKind, path: Option<String>, model: Op
     agent::readiness::capabilities(kind, path.as_deref(), model, verify).await
 }
 
+#[derive(Serialize)]
+pub struct CheckedCli {
+    path: String,
+    account: Option<String>,
+}
+
 #[tauri::command]
-pub async fn check_cli_path(path: String, kind: Option<AgentKind>) -> Result<Option<String>, String> {
+pub async fn check_cli_path(path: String, kind: AgentKind) -> Result<CheckedCli, String> {
     let path = PathBuf::from(path);
+    #[cfg(windows)]
+    let path = agent::selected_cli(kind, &path)?;
+    #[cfg(not(windows))]
     if !path.is_absolute() || !path.is_file() {
         return Err("请选择一个存在的 CLI 可执行文件".into());
     }
+    let resolved = path.to_str().ok_or("无法读取 CLI 路径")?.to_owned();
     process::check_cli_version(&path)
         .await
-        .map_err(|e| format!("{e:#}"))?;
-    match kind {
-        Some(kind) => Ok(agent::readiness::describe(kind, &path).await),
-        None => Ok(None),
-    }
+        .map_err(|e| format!("CLI 版本检查失败（{resolved}）：{e:#}"))?;
+    Ok(CheckedCli {
+        path: resolved,
+        account: agent::readiness::describe(kind, &path).await,
+    })
 }
 
 #[tauri::command]

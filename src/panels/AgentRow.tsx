@@ -1,6 +1,7 @@
+import ConnectionCheck from "./ConnectionCheck";
 import { Avatar } from "../ui/Avatar";
 import { useState } from "react";
-import { IS_TAURI, pickCliPath, agentCapabilities } from "../api";
+import { IS_TAURI, pickCliPath } from "../api";
 import { AGENTS } from "../types";
 import type { AgentKind, AgentRuntime, CliStatus, MemberConfig } from "../types";
 
@@ -43,19 +44,8 @@ export default function AgentRow({
   const [pathError, setPathError] = useState("");
   const [manual, setManual] = useState<{path: string; account: string | null} | null>(null);
   const [checking, setChecking] = useState(false);
-  const [result, setResult] = useState("");
+  const [selection, setSelection] = useState(0);
   const account = cliPath ? (manual?.path === cliPath ? manual.account : null) : status?.account;
-  async function verify(test: boolean) {
-    setChecking(true);
-    setResult("");
-    try {
-      setResult(await agentCapabilities(kind, test, cliPath, model));
-    } catch (e) {
-      setResult(String(e));
-    } finally {
-      setChecking(false);
-    }
-  }
   const usable = Boolean(cliPath || status?.ok);
   const off = disabled ?? !usable;
   const sub =
@@ -63,7 +53,7 @@ export default function AgentRow({
       ? "运行中…"
       : live === "error"
         ? "调用出错"
-        : cliPath || status?.version || status?.detail || "未检测到";
+        : cliPath || status?.version || (IS_TAURI && (kind === "codex" || kind === "dsh") ? "自动检测" : status?.detail) || "未检测到";
 
   async function choosePath() {
     setPicking(true);
@@ -72,7 +62,7 @@ export default function AgentRow({
       const selected = await pickCliPath(kind, cliPath);
       if (selected) {
         setManual(selected);
-        setResult("");
+        setSelection(value => value + 1);
         onCliPathChange?.(selected.path);
       }
     } catch (error) {
@@ -117,6 +107,7 @@ export default function AgentRow({
                 className="ag-minibtn"
                 disabled={picking || checking}
                 aria-label={`选择 ${meta.name} CLI 路径`}
+                title={kind === "codex" || kind === "dsh" ? "可选桌面程序或 CLI，验证后保存 CLI 路径" : "选择 CLI 文件"}
                 onClick={() => void choosePath()}
               >
                 {picking ? "检测中…" : cliPath ? "换路径" : "选路径"}
@@ -129,7 +120,7 @@ export default function AgentRow({
                   aria-label={`恢复 ${meta.name} CLI 自动检测`}
                   onClick={() => {
                     setPathError("");
-                    setResult("");
+                    setSelection(value => value + 1);
                     onCliPathChange(null);
                   }}
                 >
@@ -160,15 +151,13 @@ export default function AgentRow({
           )}
         </div>
       )}
-      {account && <div className="ag-account">{account}</div>}
-      {IS_TAURI && (kind === "dsh" || kind === "codex") && usable && live !== "running" && (
-        <div className="ag-account" aria-live="polite">
-          <button type="button" className="ag-minibtn" disabled={checking || picking} onClick={()=>void verify(false)}>检测能力</button>{" "}
-          <button type="button" className="ag-minibtn" disabled={checking || picking} onClick={()=>void verify(true)}>验证账号和模型</button>
-          <div>仅验证账号和模型会发送一条测试消息，消耗账号额度。</div>
-          {checking ? "正在检查…" : result}
+      {IS_TAURI && (kind === "dsh" || kind === "codex") && live !== "running" ? (
+        <div className="ag-account">
+          <ConnectionCheck key={JSON.stringify([kind, cliPath, model, selection])}
+            kind={kind} info={status} path={cliPath} account={account} model={model}
+            disabled={picking} onBusy={setChecking} />
         </div>
-      )}
+      ) : account && <div className="ag-account">{account}</div>}
       {pathError && <p className="ag-agent-path-error" role="alert">{pathError}</p>}
     </div>
   );

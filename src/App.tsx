@@ -209,6 +209,7 @@ export default function App() {
           key={a.id}
           title={g.activeTitle}
           clis={g.clis}
+          detecting={g.detecting} onDetect={() => void g.detect()}
           members={a.members}
           templates={g.templates}
           onSaveTemplate={team => g.setTemplates(prev => [...prev.filter(t => t.name !== team.name), team])}

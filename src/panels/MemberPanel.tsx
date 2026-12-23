@@ -14,6 +14,8 @@ type Props = {
   onSaveTemplate: (team: TeamTemplate) => void;
   title: string;
   clis: CliStatus[];
+  detecting: boolean;
+  onDetect: () => void;
   members: MemberConfig[];
   tasks?: ParallelTask[];
   current?: string;
@@ -29,7 +31,7 @@ type Props = {
 
 export default function MemberPanel({
   title, current, tasks, locked, onRename, templates, onRole, onSaveTemplate,
-  clis,
+  clis, detecting, onDetect,
   members,
   runtime,
   onInvite,
@@ -61,6 +63,12 @@ export default function MemberPanel({
         header={<DialogHeader title={`${title} · 成员`} onOpenChange={onClose} hasDivider />}
         content={
           <div className="ag-memberpanel">
+            {IS_TAURI && <div className="ag-connection-actions">
+              <strong>连接诊断</strong>
+              <button type="button" className="ag-minibtn" disabled={detecting || locked} onClick={onDetect}>
+                {detecting ? "正在检测…" : "重新检测"}
+              </button>
+            </div>}
             <section>
               <div className="ag-panel-label">在群里</div>
               {joined.length === 0 ? (

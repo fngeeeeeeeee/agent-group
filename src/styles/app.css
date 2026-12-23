@@ -664,3 +664,45 @@ button.run { text-align: left; }
     animation-iteration-count: 1 !important;
   }
 }
+
+/* Connection diagnostics in onboarding and member rows */
+.ag-setup { grid-template-columns: minmax(0, 1fr); }
+.ag-connection {
+  display: grid;
+  gap: 5px;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  color: var(--tx-2);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.ag-setup .ag-connection {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 12px 14px;
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  background: var(--bg-2);
+}
+.ag-connection-heading, .ag-connection-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+.ag-connection-heading { color: var(--tx-1); }
+.ag-connection-heading span { display: inline-flex; align-items: center; gap: 6px; }
+.ag-connection-heading span::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--signal, var(--tx-3));
+}
+.ag-connection [data-state="verified"] { --signal: var(--ok); }
+.ag-connection [data-state="ready"] { --signal: var(--accent); }
+.ag-connection :is([data-state="login"], [data-state="path"]) { --signal: var(--warn); }
+.ag-connection :is([data-state="failed"], [data-state="scan"]) { --signal: var(--err); }
+.ag-connection summary { cursor: pointer; }
+.ag-connection pre { white-space: pre-wrap; }
+.ag-connection-actions .ag-minibtn:focus-visible { outline: 2px solid var(--accent); }

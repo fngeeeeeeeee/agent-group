@@ -13,15 +13,15 @@
 [![Windows](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D4?logo=windows&logoColor=white)](#)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 
-[![下载 Windows 安装包](https://img.shields.io/badge/Download-Windows%20x64%20installer-2ea44f?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/fngeeeeeeeee/agent-group/releases/download/v0.1.1/agent-group_0.1.1_x64-setup.exe)
-[![Release](https://img.shields.io/badge/Release-v0.1.1%20preview-7c8cff?style=for-the-badge)](https://github.com/fngeeeeeeeee/agent-group/releases/tag/v0.1.1)
+[![下载 Windows 安装包](https://img.shields.io/badge/Download-Windows%20x64%20installer-2ea44f?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/fngeeeeeeeee/agent-group/releases/download/v0.1.2/agent-group_0.1.2_x64-setup.exe)
+[![Release](https://img.shields.io/badge/Release-v0.1.2%20preview-7c8cff?style=for-the-badge)](https://github.com/fngeeeeeeeee/agent-group/releases/tag/v0.1.2)
 
 <sub>[English](./README.en.md) · 简体中文</sub>
 
 </div>
 
 > [!WARNING]
-> `v0.1.1` 是**预发布版**。安装包**未签名**，Windows SmartScreen 会拦截一次（“更多信息 → 仍要运行”）。
+> `v0.1.2` 是**预发布版**。安装包**未签名**，Windows SmartScreen 会拦截一次（“更多信息 → 仍要运行”）。
 > 升级前请备份 `%APPDATA%\agent-group` 与群工作目录。
 
 ![agent-group 工作台：左侧群聊、中间对话、右侧任务板、底部运行记录](docs/screenshots/workspace-dark.png)
@@ -78,7 +78,7 @@
 
 - **三栏工作台**：群聊 / 对话 / 任务板，底部运行记录；栏宽、运行记录高度与主题会被记住。
 - **任务板**按条目统计进度，底部可展开运行限额。
-- **任务中心**（源码版，v0.1.1 安装包尚未包含）可查看成员任务、耗时和各次调用日志。并行时可单独停止一项，等其他成员结束后再手动重试。日志可能含敏感信息。
+- **任务中心**可查看成员任务、耗时和各次调用日志。并行时可单独停止一项，等其他成员结束后再手动重试。日志可能含敏感信息。
 - **运行记录**提供暂停、继续、终止与失败重试；并行批次可逐项核对；原生客户端接管、交还与冲突确认入口也在这里。点击历史调用卡片可定位对应消息。
 - 窗口宽度低于 960px 时，点顶部按钮以浮层方式打开任务板。
 - 点击群标题下方的路径可更换工作目录；点击头像组管理成员。
@@ -157,24 +157,32 @@ flowchart LR
 
 ## 下载与安装
 
-**[⬇ 下载 Windows x64 安装包（v0.1.1 预发布版，约 3.5 MB）](https://github.com/fngeeeeeeeee/agent-group/releases/download/v0.1.1/agent-group_0.1.1_x64-setup.exe)**
+**[⬇ 下载 Windows x64 安装包（v0.1.2 预发布版，约 3.5 MB）](https://github.com/fngeeeeeeeee/agent-group/releases/download/v0.1.2/agent-group_0.1.2_x64-setup.exe)**
 
 | 项 | 值 |
 |---|---|
-| 安装包 | `agent-group_0.1.1_x64-setup.exe`（3,475,050 字节） |
-| SHA-256 | `6c49e1727b0f9d4dfaf0d1261e2fc36acc7fa31ffc2bee5635b909bddab15c7b` |
+| 安装包 | `agent-group_0.1.2_x64-setup.exe` |
+| SHA-256 | [SHA256SUMS.txt](https://github.com/fngeeeeeeeee/agent-group/releases/download/v0.1.2/SHA256SUMS.txt) |
 | 平台 | Windows 10 / 11 x64 |
 | 签名 | 未签名（SmartScreen 会提示） |
 | 运行时 | WebView2（Windows 11 自带；Windows 10 可能需安装） |
 
 安装包只包含群聊应用本身，**不含任何人的模型账号**。使用安装包无需安装 Rust 或构建前端。
-旧版 `v0.1.0` 保留在 Releases 中，供回退使用。
+旧版 `v0.1.1` 保留在 Releases 中，供回退使用。
 
 ### 至少准备一个本机 CLI（并已登录）
 
 - **Codex CLI** —— 安装后运行 `codex login`，选择 ChatGPT。应用会检查 PATH、用户 npm 目录以及 Codex 桌面版的本地 bin 目录，并通过 `codex login status` 确认登录类型（不检查模型额度）。
-- **DeepSeek Harness** —— 安装并在桌面端登录。若自动探测找不到 `dsh`，可在 Harness 菜单里启用「管理 dsh 命令」，或手动选择 `<Harness 安装目录>\resources\runtime\cli\bin\dsh.cmd`（**不是**桌面程序本身）。普通群聊走本机账号路由，无需 API Key，也无需桌面插件。
+- **DeepSeek Harness** —— 安装并在桌面端登录。若自动探测找不到 `dsh`，可在 Harness 菜单里启用「管理 dsh 命令」，或手动选择 `<Harness 安装目录>\resources\runtime\cli\bin\dsh.cmd`。普通群聊走本机账号路由，无需 API Key，也无需桌面插件。
 - **Claude Code / Antigravity** —— 已适配并能被探测；当前在 Windows x64 上实测最多的是 Codex 与 DeepSeek Harness。
+
+在 Windows 下，若常规位置未找到 CLI，点「重新检测」也会检查系统和用户保存的 PATH、自定义 npm 前缀、pnpm、WinGet 和部分用户工具目录。安装在自定义位置的桌面应用会根据注册表记录查找内置 CLI。
+
+启动和「重新检测」都会依次验证去重后的候选路径。常规位置均不可用时，应用尝试通过 Windows PowerShell 查询正在运行的客户端、Microsoft Store 安装记录、桌面和开始菜单快捷方式。只读取安装位置，不执行快捷方式。找到的内置 CLI 需要通过 `--version` 检查。若 PowerShell 被禁用，可手动选路径。自动路径只在本次运行中保留，不覆盖成员手动设置。通过版本检查不代表账号或模型可用。
+
+发起群聊或管理成员时点「选路径」，可直接选择安装目录中的 `Codex.exe` 或 `DeepSeek Harness.exe`。应用会查找同一安装目录下的内置 CLI，版本检查通过后保存 CLI 路径。若找不到，请直接选择对应的 CLI 文件。
+
+「连接诊断」位于空群首页、发起群聊和成员管理。每个工具可单独复制脱敏报告，报告只含工具名、路径来源、检查步骤、状态和原因分类。「检测能力」不发送模型请求。只有主动点击「验证账号和模型」并收到预期回复才显示「已验证」，会消耗额度。重新检测或切换路径后需重新验证。
 
 > 「验证账号」会**由你主动触发**：在临时目录向 DeepSeek 账号路由发送一条固定消息，**会消耗额度**，Harness 可能保留该测试会话。启动与自动检测都不会调用模型。
 
@@ -191,7 +199,7 @@ flowchart LR
 4. **发第一句话** —— 例如「把构建脚本改用 `scripts/tauri.cmd`，然后跑一遍检查」。Leader 会开始拆解与派活。
 5. **看进度** —— 右栏任务板实时更新；底部运行记录展示每次调用、状态、耗时与重试入口。
 
-### 同时运行三个 DeepSeek（源码版，v0.1.1 安装包尚未包含）
+### 同时运行三个 DeepSeek
 
 1. 创建群聊，选择 Codex 和 DeepSeek，让 Codex 担任 Leader。点两次「增加一个 DeepSeek」，得到 DeepSeek-1、DeepSeek-2、DeepSeek-3。已有群点标题旁的头像也可增加实例、改名或更换 Leader。每群最多 4 人。
 2. 在成员管理中点「检测能力」检查 CLI、账号提示及原生支持。「验证账号和模型」才会发送一条测试消息并消耗额度。测试只验证当前 CLI 模型，不代表原生接管和多路并发一定可用。
@@ -241,7 +249,7 @@ npm install
 
 # 生成 NSIS 安装包（首次会联网下载 NSIS 工具链）
 .\scripts\tauri.cmd build -- --bundles nsis
-# 产物：src-tauri\target\release\bundle\nsis\agent-group_0.1.1_x64-setup.exe
+# 产物：src-tauri\target\release\bundle\nsis\agent-group_0.1.2_x64-setup.exe
 ```
 
 `scripts\tauri.cmd` 会沿用当前用户的 Rust 环境（`CARGO_HOME` 或 `%USERPROFILE%\.cargo\bin`），
@@ -354,7 +362,7 @@ cargo check
 cargo test                                     # Rust 测试
 ```
 
-2026-12-23 本地通过前端构建、109 项 Rust 测试和 19 项 Node 测试。另有 2 项依赖本机环境的 Rust 测试默认跳过。真实账号和桌面接管仍需单独验收。
+2026-12-23 本地通过前端构建、118 项 Rust 测试和 24 项 Node 测试。另有 2 项依赖本机环境的 Rust 测试默认跳过。真实账号和桌面接管仍需单独验收。
 
 ### Windows 自动构建
 
@@ -385,7 +393,7 @@ cargo test                                     # Rust 测试
 | 原生客户端接管 | 官方客户端查看 / 接管 / 交还同一任务 | 已接入；Codex、DeepSeek 有实测，Claude Code、Antigravity 待验收 |
 | DeepSeek 桌面派发 | Harness 插件提交、审批提示、补充指令、停止、按回合交还 | 后台流程已通过；真实侧栏界面验收待做 |
 | 界面重制 | 深浅主题、玻璃面板、头像、气泡、运行状态动效 | 已完成，随 v0.1.1 发布 |
-| Windows 分发 | CLI 自动发现、账号提示、空群首页引导、NSIS 安装包 | 已完成；v0.1.1 预发布版已发布 |
+| Windows 分发 | CLI 自动发现、账号提示、空群首页引导、NSIS 安装包 | 已完成；v0.1.2 预发布版已发布 |
 | Phase 5 收尾 | 独立机器安装 / 升级 / 卸载验收、代码签名 | 待办 |
 | 后续增强 | 独立任务面板、错误分类、文件差异预览、聊天搜索、日志清理 | 待办 |
 
