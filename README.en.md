@@ -233,6 +233,10 @@ Connection diagnostics appear on the empty home screen and in group creation and
 | `@并行` + a structured task list | Dispatch to several members at once (requires at least two members besides the Leader) |
 | `@done` | The Leader closes the round |
 
+**Task context in source builds.** The first request sends the user task once. Serial handoffs and leader summaries retain the full task and incoming message. The app selects up to four excerpts of 220 characters each from the current task's twelve most recent successful replies. When the board goal matches, each of four progress categories contributes at most two entries of 100 characters each. An ellipsis marks an omitted middle section.
+
+Parallel workers receive their own assignment, role and shared goal. Local excerpts preserve the original records and require no additional model calls. Ask the agents to consult the chat or board for details from previous tasks. Actual usage depends on the model and its tools.
+
 **Chat search in source builds.** Click the magnifier or press `Ctrl+F` to search the current group's loaded messages. Filter by sender with or without a keyword. Literal, case-insensitive matches appear newest first in batches of 50. Select a result to highlight the original message, press Enter for the latest match, or Esc to close.
 
 Renamed members retain their history through instance IDs. Older messages without IDs are listed separately under their original names. Search runs locally without model calls. Switching groups clears the filters.
@@ -395,7 +399,7 @@ cargo check
 cargo test                                     # Rust tests
 ```
 
-The frontend build, 118 Rust tests and 26 Node tests passed locally on 2026-12-23.
+The frontend build, 121 Rust tests and 26 Node tests passed locally on 2026-12-23.
 Two environment-dependent Rust tests are skipped by default. Live accounts and desktop takeover require separate verification.
 
 ### Windows builds

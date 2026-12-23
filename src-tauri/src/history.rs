@@ -604,6 +604,14 @@ impl Recorder {
         &self.history.group_id
     }
 
+    /// The newest user message starts this job, even after a restart or workspace change.
+    pub fn recent_replies(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.history.messages.iter().rev()
+            .take_while(|m| !matches!(m.kind, MessageKind::User))
+            .filter(|m| matches!(m.kind, MessageKind::Agent) && !m.error)
+            .map(|m| (m.from.as_str(), m.text.as_str()))
+    }
+
     pub fn saved_latest(&self) -> bool {
         !self.warned
     }
@@ -690,6 +698,25 @@ fn parse_legacy(md: &str) -> Vec<Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn context_stops_at_latest_request_and_omits_failures() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut recorder = Recorder::open(dir.path(), "summary").unwrap();
+        for (kind, text, error) in [
+            ("agent", "old workspace", false), ("user", "current", false),
+            ("agent", "part one", false), ("system", "diagnostic", false),
+            ("agent", "failed log", true), ("agent", "part two", false),
+        ] {
+            recorder.history.messages.push(serde_json::from_value(serde_json::json!({
+                "kind":kind, "text":text, "ts":1, "from":"A", "error":error
+            })).unwrap());
+        }
+        recorder.save().unwrap();
+        drop(recorder); // 模拟退出后重新打开，释放当前群的独占锁。
+        let loaded = Recorder::open(dir.path(), "summary").unwrap();
+        assert_eq!(loaded.recent_replies().collect::<Vec<_>>(), [("A","part two"), ("A","part one")]);
+    }
 
     #[test]
     fn interrupted_recovery_keeps_checkpoint_until_reply_is_saved() {

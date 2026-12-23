@@ -463,6 +463,15 @@ enum Sink {
 }
 
 impl Sink {
+    fn context(&self, board: Option<&crate::board::TaskBoard>, task: &str, incoming: &prompt::Incoming<'_>) -> String {
+        if let Self::App { recorder, .. } = self {
+            if let Ok(r) = recorder.lock() {
+                return prompt::context(r.recent_replies(), board, task, incoming);
+            }
+        }
+        prompt::context(std::iter::empty(), board, task, incoming)
+    }
+
     fn saved_latest(&self) -> bool {
         match self {
             Self::App { recorder, .. } => recorder.lock().is_ok_and(|r|r.saved_latest()),
@@ -748,7 +757,7 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
             from: &sender,
             text: &message,
         };
-        let body = if is_leader {
+        let mut body = if is_leader {
             let mut body = prompt::leader_prompt(&job.task, &incoming, calls + 1, job.max_calls);
             let available = job.members.iter().filter(|m| !m.is_leader && (!job.native_clients ||
                 matches!(m.cli,AgentKind::Codex | AgentKind::Dsh))).count();
@@ -760,6 +769,8 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
         } else {
             prompt::member_prompt(&job.task, &current, &leader, &incoming)
         };
+        let context = sink.context(last_board.as_ref(), &job.task, &incoming);
+        body.insert_str(0, &context);
         let mut system = prompt::protocol_system(&ws, &members, &current, &leader);
         system.push_str(&prompt::role_context(spec, &job.members));
         let req = AgentRequest {
