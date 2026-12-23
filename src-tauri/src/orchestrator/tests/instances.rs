@@ -8,6 +8,22 @@ fn team() -> ChatStart {
     }
     job(members)
 }
+#[test]
+fn roles_follow_instances_and_leader_only_sees_duties() {
+    let mut members = team().members;
+    assert!(prompt::role_context(&members[0], &members).is_empty());
+    members[1].duty = "前端".into();
+    members[1].instructions = "检查布局".into();
+    members[2].duty = "后端".into();
+    members[2].instructions = "检查存储".into();
+    let lead = prompt::role_context(&members[0], &members);
+    assert!(lead.contains("DeepSeek-1：前端") && lead.contains("DeepSeek-2：后端"));
+    assert!(!lead.contains("检查布局") && !lead.contains("检查存储"));
+    let worker = prompt::role_context(&members[2], &members);
+    assert!(worker.contains("检查存储") && !worker.contains("检查布局"));
+    assert!(prompt::role_context(&members[3], &members).is_empty());
+}
+
 fn plan() -> String {
     let items: Vec<_> = (1..=3)
         .map(|i| serde_json::json!({"member":format!("DeepSeek-{i}"),"task":format!("unique-{i}")}))

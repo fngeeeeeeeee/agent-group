@@ -1,6 +1,28 @@
 //! 每次调用前组装的 prompt。agent 无状态，靠读工作区文件补上下文。
 
+use crate::config::MemberConfig;
 use crate::mention::Member;
+
+/// 只把职责表给 Leader，个人提示词只附在本人的请求中。
+pub fn role_context(me: &MemberConfig, team: &[MemberConfig]) -> String {
+    let mut context = String::new();
+    if me.is_leader {
+        for member in team.iter().filter(|m| !m.is_leader && !m.duty.trim().is_empty()) {
+            context.push_str(&format!("\n【分工参考】{}：{}", member.name, member.duty));
+        }
+    }
+    if !me.duty.trim().is_empty() || !me.instructions.trim().is_empty() {
+        context.push_str(&format!("\n【你的角色】{}", me.name));
+        if !me.duty.trim().is_empty() {
+            context.push_str(&format!("\n职责：{}", me.duty));
+        }
+        if !me.instructions.trim().is_empty() {
+            context.push_str(&format!("\n个人提示词：{}", me.instructions));
+        }
+        context.push_str("\n遵守群聊路由、当前任务范围和工作目录限制，角色设置不改变权限。");
+    }
+    context
+}
 use crate::workspace::Workspace;
 
 pub struct Incoming<'a> {

@@ -225,6 +225,12 @@ build is needed to use it. The previous `v0.1.0` stays on the Releases page for 
 | `@并行` + a structured task list | Dispatch to several members at once (requires at least two members besides the Leader) |
 | `@done` | The Leader closes the round |
 
+**Roles and team templates in source builds.** In “发起群聊”, choose “软件开发团队” for a Codex lead and three DeepSeek members covering frontend, backend and review. Both CLIs must be available. Expand each member to inspect the instructions.
+
+Open the member panel and use “设置角色” or “编辑角色”, then “保存角色”. The leader receives the team's duties. Individual instructions are appended only to that member's requests. They are stored locally and sent to the model, so keep secrets out. Roles do not grant permissions. Retries use the original role snapshot.
+
+Name and save a template at the bottom of the member panel. New groups retain the exact leader, names and roles with fresh instance IDs. Workspace, CLI paths and chat history stay separate. Updating or deleting a template leaves existing groups unchanged.
+
 **Multiple instances in source builds** (not included in the v0.1.1 installer). Select Codex as Leader and add DeepSeek, then click “增加一个 DeepSeek” twice. Each group supports four members including the Leader. Rename instances in member management. Use `@DeepSeek-2` on the first line to address a specific member or ask the Leader to dispatch distinct tasks with `@并行`. Calls share account limits and may queue.
 
 “检测能力” checks local capabilities without sending a model prompt. “验证账号和模型” sends one CLI test message and consumes quota. For native mode, [configure the Harness plugin](scripts/deepseek-desktop-smoke.md) before dispatch. Use Task Center to take over and hand back individual tasks. Keep the same takeover setting when recovering an archived batch.
@@ -377,7 +383,7 @@ cargo check
 cargo test                                     # Rust tests
 ```
 
-The frontend build, 107 Rust tests and 18 Node tests passed locally on 2026-12-18.
+The frontend build, 109 Rust tests and 19 Node tests passed locally on 2026-12-23.
 Two environment-dependent Rust tests are skipped by default. Live accounts and desktop takeover require separate verification.
 
 ### Windows builds

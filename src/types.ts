@@ -98,6 +98,8 @@ export type MemberConfig = {
   name: string;
   cli: AgentKind;
   is_leader: boolean;
+  duty?: string;
+  instructions?: string;
   model?: string | null;
   cli_path?: string | null;
 };
@@ -109,7 +111,13 @@ export type GroupConfig = {
   members: MemberConfig[];
 };
 
+export type TeamTemplate = {
+  name: string;
+  members: Pick<MemberConfig, "cli" | "name" | "is_leader" | "duty" | "instructions">[];
+};
+
 export type Config = {
+  templates?: TeamTemplate[];
   groups: GroupConfig[];
   active_group_id: string | null;
   limits: Limits;

@@ -760,7 +760,8 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
         } else {
             prompt::member_prompt(&job.task, &current, &leader, &incoming)
         };
-        let system = prompt::protocol_system(&ws, &members, &current, &leader);
+        let mut system = prompt::protocol_system(&ws, &members, &current, &leader);
+        system.push_str(&prompt::role_context(spec, &job.members));
         let req = AgentRequest {
             prompt: body,
             system: Some(system),
@@ -1014,6 +1015,8 @@ mod tests {
             cli,
             is_leader: leader,
             model: None,
+            duty: String::new(),
+            instructions: String::new(),
             cli_path: None,
         }
     }

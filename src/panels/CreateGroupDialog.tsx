@@ -4,15 +4,19 @@ import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { Layout } from "@astryxdesign/core/Layout";
 import * as api from "../api";
 import { AGENTS, KINDS, suggestName } from "../types";
-import type { AgentKind, CliStatus } from "../types";
+import { developmentTeam } from "../teams";
+import type { AgentKind, CliStatus, TeamTemplate } from "../types";
 import { IconCheck, IconFolder } from "../ui/icons";
 import AgentRow from "./AgentRow";
 
 type Props = {
+  templates: TeamTemplate[];
+  onDelete: (name: string) => void;
   clis: CliStatus[];
   onClose: () => void;
   onCreate: (input: {
     kinds: AgentKind[];
+    template?: TeamTemplate;
     name: string;
     workspace: string;
     leader?: AgentKind;
@@ -20,7 +24,11 @@ type Props = {
   }) => void;
 };
 
-export default function CreateGroupDialog({ clis, onClose, onCreate }: Props) {
+export default function CreateGroupDialog({ clis, onClose, onCreate, templates, onDelete }: Props) {
+  const [choice, setChoice] = useState("");
+  const [deleting, setDeleting] = useState(false);
+  const teams = [developmentTeam, ...templates];
+  const template = teams.find(t => t.name === choice);
   const byKind = new Map(clis.map((c) => [c.kind, c]));
   const [picked, setPicked] = useState<AgentKind[]>([]);
   const [name, setName] = useState("");
@@ -30,7 +38,8 @@ export default function CreateGroupDialog({ clis, onClose, onCreate }: Props) {
   const [cliPaths, setCliPaths] = useState<Partial<Record<AgentKind, string | null>>>({});
 
   const usable = KINDS.filter((k) => cliPaths[k] || byKind.get(k)?.ok);
-  const selected = picked.filter((k) => usable.includes(k));
+  const selected = template ? template.members.map(m => m.cli) : picked.filter((k) => usable.includes(k));
+  const missing = [...new Set(selected.filter(k => !usable.includes(k)))];
 
   function toggle(kind: AgentKind) {
     setPicked((prev) =>
@@ -65,6 +74,41 @@ export default function CreateGroupDialog({ clis, onClose, onCreate }: Props) {
         content={
           <div className="ag-form">
             <section>
+              <label className="ag-panel-label" htmlFor="team-template">群聊模板</label>
+              <div className="ag-team-row">
+                <select id="team-template" className="ag-input" value={choice}
+                  onChange={e => { setChoice(e.target.value); setDeleting(false); }}>
+                  <option value="">自选成员</option>
+                  {teams.map(t => <option key={t.name} value={t.name}>
+                    {t.name}{t === developmentTeam ? " · 内置" : ""}
+                  </option>)}
+                </select>
+                {template && template !== developmentTeam && (
+                  <button className="ag-minibtn" onClick={() => {
+                    if (!deleting) { setDeleting(true); return; }
+                    onDelete(template.name); setChoice(""); setDeleting(false);
+                  }}>{deleting ? "确认删除" : "删除模板"}</button>
+                )}
+              </div>
+              {!template && <p className="ag-panel-hint">可在群聊的成员面板保存自己的分工模板。</p>}
+            </section>
+            {template ? <section>
+              <div className="ag-panel-label">成员分工 · 建群后可调整</div>
+              {template.members.map(m => (
+                <details className="ag-team-member" key={m.name}>
+                  <summary>{m.name}{m.is_leader && " · Leader"}　{m.duty || AGENTS[m.cli].name}</summary>
+                  <p>{AGENTS[m.cli].cli} · {m.instructions || "无个人提示词"}</p>
+                </details>
+              ))}
+              {missing.length > 0 && <p className="ag-panel-hint" role="alert">
+                请先为 {missing.map(k => AGENTS[k].name).join("、")} 选择可用路径，模板成员会全部保留。
+              </p>}
+              {[...new Set(selected)].map(kind =>
+                <AgentRow key={kind} kind={kind} status={byKind.get(kind)} live="idle" isLeader={false}
+                  cliPath={cliPaths[kind]} onCliPathChange={api.IS_TAURI ? path =>
+                    setCliPaths(prev => ({...prev, [kind]: path})) : undefined} />
+              )}
+            </section> : <section>
               <div className="ag-panel-label">拉谁进群</div>
               {usable.length === 0 && (
                 <p className="ag-panel-hint">
@@ -91,7 +135,7 @@ export default function CreateGroupDialog({ clis, onClose, onCreate }: Props) {
                   />
                 ))}
               </div>
-            </section>
+            </section>}
 
             <section>
               <label className="ag-panel-label" htmlFor="ag-group-name">
@@ -107,7 +151,7 @@ export default function CreateGroupDialog({ clis, onClose, onCreate }: Props) {
               <p className="ag-panel-hint">不填就用成员名自动拼一个，之后还能改。</p>
             </section>
 
-            {selected.length > 0 && (
+            {!template && selected.length > 0 && (
               <section>
                 <div className="ag-panel-label">谁是 Leader</div>
                 <div className="ag-chips">
@@ -169,9 +213,9 @@ export default function CreateGroupDialog({ clis, onClose, onCreate }: Props) {
             <Button
               label="创建群聊"
               variant="primary"
-              isDisabled={selected.length === 0}
+              isDisabled={selected.length === 0 || missing.length > 0}
               onClick={() =>
-                onCreate({ kinds: selected, name, workspace, leader: leader ?? undefined, cliPaths })
+                onCreate({ template, kinds: selected, name, workspace, leader: leader ?? undefined, cliPaths })
               }
             />
           </div>

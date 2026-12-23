@@ -175,7 +175,7 @@ async fn run_member(
 ) -> anyhow::Result<(String, String)> {
     let req = AgentRequest {
         prompt: prompt::parallel_member_prompt(&job.task, assignment),
-        system: None,
+        system: Some(prompt::role_context(member, &job.members)).filter(|s| !s.is_empty()),
         cwd,
         model: member.model.clone(),
         timeout,

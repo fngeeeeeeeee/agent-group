@@ -47,6 +47,10 @@ pub struct MemberConfig {
     pub is_leader: bool,
     #[serde(default)]
     pub model: Option<String>,
+    #[serde(default)]
+    pub duty: String,
+    #[serde(default)]
+    pub instructions: String,
     /// 自动探测失败时用户手动指定的绝对路径
     #[serde(default)]
     pub cli_path: Option<String>,
@@ -81,10 +85,29 @@ pub struct GroupConfig {
     pub members: Vec<MemberConfig>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TeamTemplate {
+    pub name: String,
+    pub members: Vec<TemplateMember>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TemplateMember {
+    pub cli: AgentKind,
+    pub name: String,
+    pub is_leader: bool,
+    #[serde(default)]
+    pub duty: String,
+    #[serde(default)]
+    pub instructions: String,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Config {
     #[serde(default)]
     pub groups: Vec<GroupConfig>,
+    #[serde(default)]
+    pub templates: Vec<TeamTemplate>,
     #[serde(default)]
     pub active_group_id: Option<String>,
     #[serde(default)]
@@ -103,6 +126,20 @@ pub struct Config {
 
 impl Config {
     pub fn validate(&self) -> Result<()> {
+        for (i, team) in self.templates.iter().enumerate() {
+            if team.name.trim().is_empty() || self.templates[..i].iter().any(|t| t.name == team.name)
+                || team.members.iter().filter(|m| m.is_leader).count() != 1
+            {
+                bail!("模板需要唯一名称和一位 Leader")
+            }
+            let members: Vec<_> = team.members.iter().enumerate().map(|(n, m)| MemberConfig {
+                instance_id: n.to_string(),
+                cli: m.cli, name: m.name.clone(), is_leader: m.is_leader,
+                duty: m.duty.clone(), instructions: m.instructions.clone(),
+                model: None, cli_path: None,
+            }).collect();
+            validate_instances(&members)?;
+        }
         for (i, g) in self.groups.iter().enumerate() {
             if g.id.trim().is_empty() {
                 bail!("第 {} 个群缺少 id", i + 1);
@@ -215,6 +252,8 @@ mod tests {
             cli,
             is_leader: leader,
             model: None,
+            duty: String::new(),
+            instructions: String::new(),
             cli_path: None,
         }
     }
@@ -270,6 +309,31 @@ mod tests {
         assert_eq!(saved.groups[0].name, "更新");
         assert!(!saved.native_clients);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn roles_and_templates_survive_sqlite() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("config.json");
+        let mut cfg = valid();
+        let m = &mut cfg.groups[0].members[1];
+        m.duty = "审查".into();
+        m.instructions = "检查异常处理".into();
+        cfg.templates.push(serde_json::from_value(serde_json::to_value(&cfg.groups[0]).unwrap()).unwrap());
+        cfg.validate().unwrap();
+        let mut db = crate::storage::open(&root.path().join("sessions")).unwrap();
+        let tx = db.transaction().unwrap();
+        store_config(&tx, &cfg).unwrap();
+        tx.commit().unwrap();
+        let mut saved = load_at(&path).unwrap();
+        assert_eq!(saved.groups[0].members[1].duty, "审查");
+        assert_eq!(saved.templates[0].members[1].instructions, "检查异常处理");
+        let template = serde_json::to_string(&saved.templates).unwrap();
+        for field in ["workspace", "instance_id", "cli_path"] {
+            assert!(!template.contains(field));
+        }
+        saved.templates[0].members[1].is_leader = true;
+        assert!(saved.validate().is_err());
     }
 
     #[test]
@@ -445,6 +509,10 @@ pub(crate) fn validate_instances(members: &[MemberConfig]) -> Result<()> {
         bail!("每群最多 4 个成员（含 Leader）")
     }
     for (i, m) in members.iter().enumerate() {
+        if m.duty.chars().count() > 80 || m.duty.chars().any(char::is_control)
+            || m.instructions.chars().count() > 1500 || m.instructions.contains('\0') {
+            bail!("职责限 80 字单行，个人提示词限 1500 字且不可含空字符")
+        }
         if m.name.is_empty()
             || m.name
                 .chars()

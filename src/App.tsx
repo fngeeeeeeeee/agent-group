@@ -193,6 +193,8 @@ export default function App() {
       )}
       {creating && (
         <CreateGroupDialog
+          templates={g.templates}
+          onDelete={name => g.setTemplates(prev => prev.filter(t => t.name !== name))}
           clis={g.clis}
           onClose={() => setCreating(false)}
           onCreate={(input) => {
@@ -208,6 +210,9 @@ export default function App() {
           title={g.activeTitle}
           clis={g.clis}
           members={a.members}
+          templates={g.templates}
+          onSaveTemplate={team => g.setTemplates(prev => [...prev.filter(t => t.name !== team.name), team])}
+          onRole={(id, duty, instructions) => g.setRole(a.id, id, duty, instructions)}
           runtime={a.runtime}
           current={a.turn?.member} tasks={a.parallelTasks} locked={workspaceLocked(a)}
           onInvite={(kind,path) => g.invite(a.id,kind,path)}

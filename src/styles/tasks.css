@@ -54,6 +54,16 @@
 .tc-list input { appearance: auto; accent-color: var(--accent); }
 .tc-actions { flex-shrink: 0; max-height: 40%; }
 
+.ag-team-row { display: flex; gap: 8px; align-items: center; }
+.ag-team-row .ag-input { flex: 1; min-width: 0; }
+.ag-team-row select { appearance: auto; cursor: pointer; }
+.ag-duty { margin: 3px 0 2px 44px; color: var(--tx-2); font-size: 12px; overflow-wrap: anywhere; }
+.ag-role-form { display: grid; gap: 10px; margin: 8px 0 12px 44px; font-size: 12px; }
+.ag-role-form .ag-input { display: block; margin-top: 5px; font: inherit; }
+.ag-role-form textarea.ag-input { height: auto; min-height: 84px; resize: vertical; line-height: 1.6; }
+.ag-team-member { padding: 7px 0; font-size: 13px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.ag-team-member summary { cursor: pointer; }
+.ag-team-member p { white-space: pre-wrap; color: var(--tx-2); font-size: 12px; margin: 6px 0; }
 .ag-instance-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 5px 0 8px 44px; }
 .ag-instance-tools .ag-input { width: 160px; }
 .ag-memberpanel .ag-account, .ag-agent-name { overflow-wrap: anywhere; }

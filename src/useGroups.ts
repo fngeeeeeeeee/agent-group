@@ -25,7 +25,10 @@ import type {
   GroupConfig,
   Limits,
   MemberConfig,
+  TeamTemplate,
 } from "./types";
+
+import { instantiateTeam } from "./teams";
 
 let seq = 0;
 const nextMsgId = () => `m${Date.now().toString(36)}-${seq++}`;
@@ -131,6 +134,7 @@ const SEED: Group[] = api.IS_TAURI ? [] : MOCK_GROUPS;
 
 export function useGroups() {
   const [clis, setClis] = useState<CliStatus[]>(() => (api.IS_TAURI ? [] : MOCK_CLIS));
+  const [templates, setTemplates] = useState<TeamTemplate[]>([]);
   const [limits, setLimits] = useState<Limits>(DEFAULT_LIMITS);
   const [bypass, setBypass] = useState(false);
   const [nativeClients, setNativeClients] = useState(false);
@@ -280,6 +284,7 @@ export function useGroups() {
       let wanted: string | null = null;
       try {
         const cfg = await api.loadConfig();
+        setTemplates(cfg.templates ?? []);
         if (cfg.limits) setLimits({ ...DEFAULT_LIMITS, ...cfg.limits });
         setBypass(Boolean(cfg.bypass_permissions));
         setNativeClients(Boolean(cfg.native_clients));
@@ -311,12 +316,13 @@ export function useGroups() {
           workspace: workspace || null,
           members,
         })),
+        templates,
         active_group_id: activeId,
         limits,
         bypass_permissions: bypass,
         native_clients: nativeClients,
       }),
-    [groups, activeId, limits, bypass, nativeClients],
+    [groups, templates, activeId, limits, bypass, nativeClients],
   );
 
   const pendingSave = useRef(Promise.resolve());
@@ -399,14 +405,19 @@ export function useGroups() {
   const createGroup = useCallback(
     (input: {
       kinds: AgentKind[];
+      template?: TeamTemplate;
       name?: string;
       workspace?: string;
       leader?: AgentKind;
       cliPaths?: Partial<Record<AgentKind, string | null>>;
     }) => {
-      const members = input.kinds.reduce<MemberConfig[]>((list,k)=>addInstance(list,k,input.cliPaths?.[k]),[]);
-      const lead = members.find(m=>m.cli===input.leader) ?? members[0];
-      for (const m of members) m.is_leader=m===lead;
+      const members = input.template
+        ? instantiateTeam(input.template, input.cliPaths)
+        : input.kinds.reduce<MemberConfig[]>((list,k)=>addInstance(list,k,input.cliPaths?.[k]),[]);
+      if (!input.template) {
+        const lead = members.find(m=>m.cli===input.leader) ?? members[0];
+        for (const m of members) m.is_leader=m===lead;
+      }
       const g = emptyGroup({
         id: nextGroupId(),
         name: input.name?.trim() || "",
@@ -714,6 +725,10 @@ export function useGroups() {
     missing,
     detect,
     select,
+    templates,
+    setTemplates,
+    setRole: (gid: string, id: string, duty: string, instructions: string) =>
+      changeMembers(gid, list => list.map(m => m.instance_id === id ? {...m, duty, instructions} : m)),
     createGroup,
     invite,
     removeMember,
