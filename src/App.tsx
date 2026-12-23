@@ -4,7 +4,6 @@ import { IS_TAURI } from "./api";
 import BoardPanel from "./panels/BoardPanel";
 import Composer from "./panels/Composer";
 import CreateGroupDialog from "./panels/CreateGroupDialog";
-import GroupHeader from "./panels/GroupHeader";
 import GroupList from "./panels/GroupList";
 import MemberPanel from "./panels/MemberPanel";
 import NoGroups from "./panels/NoGroups";
@@ -96,21 +95,15 @@ export default function App() {
         main={
           a ? (
             <>
-              <GroupHeader
-                key={a.id}
-                group={a}
-                title={g.activeTitle}
-                memberCount={g.joined.length}
-                leader={g.leader}
-                onPickWorkspace={() => void g.chooseWorkspace(a.id)}
-                onOpenMembers={() => setMembers(true)}
-                onRename={(name) => g.renameGroup(a.id, name)}
-                onDelete={() => g.deleteGroup(a.id)}
-              />
               <Transcript
                 key={`transcript-${a.id}`}
-                messages={a.messages}
-                session={a.session}
+                header={{
+                  group: a, title: g.activeTitle, memberCount: g.joined.length, leader: g.leader,
+                  onPickWorkspace: () => void g.chooseWorkspace(a.id),
+                  onOpenMembers: () => setMembers(true),
+                  onRename: name => g.renameGroup(a.id, name),
+                  onDelete: () => g.deleteGroup(a.id),
+                }}
                 running={a.parallelTasks?.some(t=>t.state==="running") ?
                   a.parallelTasks.filter(t=>t.state==="running").map(t=>({name:t.member,kind:a.members.find(m=>m.name===t.member)?.cli})) :
                   running.map(kind=>({kind,name:a.turn?.from===kind?a.turn.member:undefined}))}

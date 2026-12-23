@@ -165,7 +165,11 @@ export function useGroups() {
   const pushMsg = useCallback(
     (id: string, m: PartialMessage) => {
       patch(id, (g) => ({
-        messages: [...g.messages, { ...m, id: m.id ?? nextMsgId(), ts: m.ts ?? Date.now() }],
+        messages: [...g.messages, { ...m,
+          instance_id: m.instance_id ?? (m.kind === "agent"
+            ? g.members.find(member => member.name === m.from && member.cli === m.agent)?.instance_id
+            : undefined),
+          id: m.id ?? nextMsgId(), ts: m.ts ?? Date.now() }],
         updatedAt: Date.now(),
       }));
     },

@@ -1,16 +1,41 @@
-import { useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
+import GroupHeader from "./GroupHeader";
+import ChatSearch from "./ChatSearch";
+import "../styles/search.css";
 import { Avatar, agentKey } from "../ui/Avatar";
 import { AGENTS } from "../types";
-import type { AgentKind, ChatMessage, SessionState } from "../types";
+import type { AgentKind, ChatMessage } from "../types";
 
 type Props = {
-  messages: ChatMessage[];
-  session: SessionState;
+  header: Omit<ComponentProps<typeof GroupHeader>, "searching" | "onSearch">;
   running: {kind?:AgentKind;name?:string}[];
   ready: { workspace: boolean; members: number; leader: boolean };
 };
 
-export default function Transcript({ messages, session, running, ready }: Props) {
+export default function Transcript({ header, running, ready }: Props) {
+  const { messages, session, members } = header.group;
+  const [searching, setSearching] = useState(false);
+  const [target, setTarget] = useState<{id: string; start: number; length: number} | null>(null);
+  const frame = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    function find(event: KeyboardEvent) {
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "f" ||
+          event.altKey || event.shiftKey || document.querySelector("dialog[open]") ||
+          frame.current?.closest("[inert]")) return;
+      event.preventDefault();
+      setSearching(true);
+      frame.current?.querySelector<HTMLInputElement>("input[type=search]")?.select();
+    }
+    window.addEventListener("keydown", find);
+    return () => window.removeEventListener("keydown", find);
+  }, []);
+  useLayoutEffect(() => {
+    if (!target) return;
+    const selected = frame.current?.querySelector<HTMLElement>("[data-found]");
+    (selected?.querySelector("mark") ?? selected)?.scrollIntoView({block: "center"});
+    const timer = setTimeout(() => setTarget(null), 4500);
+    return () => clearTimeout(timer);
+  }, [target]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
@@ -18,8 +43,7 @@ export default function Transcript({ messages, session, running, ready }: Props)
   const runningKey = running.map(r=>r.name??r.kind).join();
   useLayoutEffect(() => {
     const transcript = scrollRef.current;
-    if (transcript) transcript.scrollTop = transcript.scrollHeight;
-    atBottom.current = true;
+    if (transcript && atBottom.current) transcript.scrollTop = transcript.scrollHeight;
   }, [messages.length, session, runningKey]);
 
   useLayoutEffect(() => {
@@ -35,7 +59,15 @@ export default function Transcript({ messages, session, running, ready }: Props)
   }, []);
 
   return (
-    <div
+    <>
+    <GroupHeader {...header} searching={searching} onSearch={() => setSearching(!searching)} />
+    <div className="history-frame" ref={frame}>
+    {searching && <ChatSearch messages={messages} members={members}
+      close={() => setSearching(false)} jump={(id, start, length) => {
+        setSearching(false);
+        setTarget({id, start, length});
+      }} />}
+    <div inert={searching}
       className="messages"
       ref={scrollRef}
       onScroll={({ currentTarget }) => {
@@ -44,7 +76,7 @@ export default function Transcript({ messages, session, running, ready }: Props)
     >
       <div className="msgs" ref={contentRef}>
         {messages.length === 0 && <Blank ready={ready} />}
-        {messages.map((message) => <Message key={message.id} message={message} />)}
+        {messages.map(message => <Message key={message.id} message={message} hit={target?.id === message.id ? target : undefined} />)}
         {session === "running" && running.map(({kind,name}) => (
           <article key={name??kind} className="msg agent">
             <Avatar kind={kind??agentKey(name??"")} name={name} />
@@ -57,14 +89,18 @@ export default function Transcript({ messages, session, running, ready }: Props)
         {session === "running" && !running.length && <div className="sys">等待 Leader 分派</div>}
       </div>
     </div>
+    </div>
+    </>
   );
 }
 
-function Message({ message }: { message: ChatMessage }) {
+function Message({ message, hit }: { message: ChatMessage; hit?: {start: number; length: number} }) {
+  const text = message.text;
+  const highlighted = hit?.length ? <>{text.slice(0, hit.start)}<mark>{text.slice(hit.start, hit.start + hit.length)}</mark>{text.slice(hit.start + hit.length)}</> : null;
   if (message.kind === "system") {
     return (
-      <div className="sys" data-msg-id={message.id} data-error={message.error || undefined}>
-        <span>{message.text}</span>
+      <div className="sys" data-found={hit ? true : undefined} data-msg-id={message.id} data-error={message.error || undefined}>
+        <span>{highlighted ?? text}</span>
       </div>
     );
   }
@@ -77,6 +113,7 @@ function Message({ message }: { message: ChatMessage }) {
       className={`msg ${message.kind}`}
       data-msg-id={message.id}
       data-kind={message.kind}
+      data-found={hit ? true : undefined}
       data-error={message.error || undefined}
     >
       <Avatar kind={message.kind === "user" ? "you" : agent} name={message.from} />
@@ -92,7 +129,7 @@ function Message({ message }: { message: ChatMessage }) {
           })}
         </time>
       </header>
-      <div className="bubble"><Body text={message.text} /></div>
+      <div className="bubble">{highlighted ?? <Body text={text} />}</div>
       </div>
     </article>
   );

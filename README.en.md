@@ -233,6 +233,10 @@ Connection diagnostics appear on the empty home screen and in group creation and
 | `@并行` + a structured task list | Dispatch to several members at once (requires at least two members besides the Leader) |
 | `@done` | The Leader closes the round |
 
+**Chat search in source builds.** Click the magnifier or press `Ctrl+F` to search the current group's loaded messages. Filter by sender with or without a keyword. Literal, case-insensitive matches appear newest first in batches of 50. Select a result to highlight the original message, press Enter for the latest match, or Esc to close.
+
+Renamed members retain their history through instance IDs. Older messages without IDs are listed separately under their original names. Search runs locally without model calls. Switching groups clears the filters.
+
 **Roles and team templates in source builds.** In “发起群聊”, choose “软件开发团队” for a Codex lead and three DeepSeek members covering frontend, backend and review. Both CLIs must be available. Expand each member to inspect the instructions.
 
 Open the member panel and use “设置角色” or “编辑角色”, then “保存角色”. The leader receives the team's duties. Individual instructions are appended only to that member's requests. They are stored locally and sent to the model, so keep secrets out. Roles do not grant permissions. Retries use the original role snapshot.
@@ -391,7 +395,7 @@ cargo check
 cargo test                                     # Rust tests
 ```
 
-The frontend build, 118 Rust tests and 24 Node tests passed locally on 2026-12-23.
+The frontend build, 118 Rust tests and 26 Node tests passed locally on 2026-12-23.
 Two environment-dependent Rust tests are skipped by default. Live accounts and desktop takeover require separate verification.
 
 ### Windows builds
@@ -426,7 +430,8 @@ Open the successful run for your commit and download `agent-group-windows-x64-<c
 | Interface redesign | Dark / light themes, glass panels, avatars, bubbles, running-state motion | Done, shipped in v0.1.1 |
 | Windows distribution | CLI discovery, account hints, empty-home onboarding, NSIS installer | Done; v0.1.2 pre-release published |
 | Phase 5 wrap-up | Clean-machine install / upgrade / uninstall verification, code signing | Pending |
-| Further enhancements | Standalone task panel, error taxonomy, file diff preview, chat search, log cleanup | Pending |
+| Chat search | Filter by sender or text and jump to the original message | Available in source builds |
+| Further enhancements | Standalone task panel, error taxonomy, file diff preview, log cleanup | Pending |
 
 ---
 

@@ -15,6 +15,8 @@ type Props = {
   memberCount: number;
   leader?: string;
   onPickWorkspace: () => void;
+  onSearch: () => void;
+  searching: boolean;
   onOpenMembers: () => void;
   onRename: (name: string) => void;
   onDelete: () => void;
@@ -26,7 +28,7 @@ export default function GroupHeader({
   memberCount,
   leader,
   onPickWorkspace,
-  onOpenMembers,
+  onOpenMembers, onSearch, searching,
   onRename,
   onDelete,
 }: Props) {
@@ -70,6 +72,12 @@ export default function GroupHeader({
           {group.workspace || "选择工作文件夹"}
         </button>
       </div>
+      <button type="button" className="ag-iconbtn" title="搜索聊天记录 (Ctrl+F)"
+        aria-label="搜索聊天记录" aria-expanded={searching} onClick={onSearch}>
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+          <circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" />
+        </svg>
+      </button>
       <button className="chat-head-right" onClick={onOpenMembers} aria-label="成员"
         title={leader ? `成员管理 · ${leader} 是 Leader` : "成员管理"}>
         <Stack kinds={joinedKinds(group.members)} />

@@ -30,6 +30,7 @@ export type ChatMessage = {
   kind: "user" | "agent" | "system";
   from: string;
   agent?: AgentKind;
+  instance_id?: string | null;
   role?: Role;
   text: string;
   meta?: string;
@@ -199,7 +200,7 @@ export type GroupHistory = {
   state: SessionState;
   can_retry: boolean;
   pending_native?: NativeSession | null;
-  messages: (Pick<ChatMessage, "kind" | "ts" | "from" | "text"> & {
+  messages: (Pick<ChatMessage, "kind" | "ts" | "from" | "text" | "instance_id"> & {
     agent_id: AgentKind | null;
     role: Role | null;
     meta: string | null;
