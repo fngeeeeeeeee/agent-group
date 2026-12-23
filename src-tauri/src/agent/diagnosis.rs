@@ -1,5 +1,25 @@
 //! Match only known symptoms. Never echo provider output in diagnostic hints.
+const MODEL: &str = "模型权限 · 检查账号支持的模型和成员模型设置，再手动验证。";
+const LIMIT: &str = "额度或限流 · 检查账号用量，等待额度恢复后手动重试。";
+const LOGIN: &str = "账号登录 · 在对应客户端重新登录，再验证账号和模型。";
+const PERMISSION: &str = "访问权限 · 核对账号访问范围、工作目录权限和客户端审批。";
+const CLIENT: &str = "客户端连接 · 检查客户端和插件，先核对原会话是否仍在执行。";
+const TIMEOUT: &str = "调用超时 · 检查网络、任务进度及单次和总时长限制。";
+const NETWORK: &str = "网络或服务 · 检查网络、代理与服务可用性。";
+const DISK: &str = "磁盘空间 · 检查可用空间，任务结束后可在任务中心清理。";
+const PATH: &str = "程序或文件路径 · 检查成员 CLI 路径和工作目录。";
+
 pub(crate) fn hint(message: &str) -> Option<&'static str> {
+    if let Some((label, _)) = message
+        .strip_prefix("【诊断】")
+        .and_then(|s| s.split_once(" · "))
+    {
+        return [
+            MODEL, LIMIT, LOGIN, PERMISSION, CLIENT, TIMEOUT, NETWORK, DISK, PATH,
+        ]
+        .into_iter()
+        .find(|s| s.split_once(" · ").is_some_and(|(key, _)| key == label));
+    }
     let reason = message.split("日志：").next()?.to_ascii_lowercase();
     let has = |terms: &[&str]| {
         terms.iter().any(|s| {
@@ -23,7 +43,7 @@ pub(crate) fn hint(message: &str) -> Option<&'static str> {
             "模型不可用",
             "model_not_accessible",
         ]) {
-            "模型权限 · 检查账号支持的模型和成员模型设置，再手动验证。"
+            MODEL
         } else if has(&[
             "quota",
             "usage_limit_reached",
@@ -36,7 +56,7 @@ pub(crate) fn hint(message: &str) -> Option<&'static str> {
             "usage limit",
             "insufficient balance",
         ]) {
-            "额度或限流 · 检查账号用量，等待额度恢复后手动重试。"
+            LIMIT
         } else if has(&[
             "unauthorized",
             "not logged in",
@@ -48,7 +68,7 @@ pub(crate) fn hint(message: &str) -> Option<&'static str> {
             "登录过期",
             "invalid_grant",
         ]) {
-            "账号登录 · 在对应客户端重新登录，再验证账号和模型。"
+            LOGIN
         } else if has(&[
             "permission denied",
             "access is denied",
@@ -59,7 +79,7 @@ pub(crate) fn hint(message: &str) -> Option<&'static str> {
             "os error 5)",
             "read-only file system",
         ]) {
-            "访问权限 · 核对账号访问范围、工作目录权限和客户端审批。"
+            PERMISSION
         } else if has(&[
             "连接已断开",
             "桌面插件",
@@ -68,7 +88,7 @@ pub(crate) fn hint(message: &str) -> Option<&'static str> {
             "harness 回合",
             "原回合",
         ]) {
-            "客户端连接 · 检查客户端和插件，先核对原会话是否仍在执行。"
+            CLIENT
         } else if has(&[
             "超时",
             "时限",
@@ -77,7 +97,7 @@ pub(crate) fn hint(message: &str) -> Option<&'static str> {
             "timeout",
             "deadline exceeded",
         ]) {
-            "调用超时 · 检查网络、任务进度及单次和总时长限制。"
+            TIMEOUT
         } else if has(&[
             "network",
             "dns",
@@ -95,9 +115,9 @@ pub(crate) fn hint(message: &str) -> Option<&'static str> {
             "503",
             "504",
         ]) {
-            "网络或服务 · 检查网络、代理与服务可用性。"
+            NETWORK
         } else if has(&["no space left", "disk full", "磁盘空间", "os error 112)"]) {
-            "磁盘空间 · 检查可用空间，任务结束后可在任务中心清理。"
+            DISK
         } else if has(&[
             "找不到",
             "文件不存在",
@@ -107,7 +127,7 @@ pub(crate) fn hint(message: &str) -> Option<&'static str> {
             "os error 2)",
             "无法启动 cli",
         ]) {
-            "程序或文件路径 · 检查成员 CLI 路径和工作目录。"
+            PATH
         } else {
             return None;
         },

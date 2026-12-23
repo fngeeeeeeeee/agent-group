@@ -10,6 +10,8 @@ use rusqlite::Connection;
 use serde_json::{Value, json};
 use std::io::{Seek, SeekFrom, Write};
 mod cleanup;
+mod report;
+pub(crate) use report::save_report;
 #[cfg(test)]
 mod tests;
 
@@ -28,6 +30,7 @@ pub enum Action {
         attempt: u32,
     },
     Tasks,
+    Report { id: String, attempt: u32, preview: Option<String> },
     Log {
         id: String,
         attempt: u32,
@@ -120,17 +123,10 @@ pub fn execute(sessions: &Sessions, gid: &str, action: Action) -> Result<Value> 
         }
         return Ok(serde_json::to_value(recent)?);
     }
-    let root = config::load()?
-        .groups
-        .into_iter()
-        .find(|g| g.id == gid)
-        .and_then(|g| g.workspace)
-        .context("请先为群选择工作目录")?;
-    let root = PathBuf::from(root);
-    ensure!(root.is_absolute() && root.is_dir(), "工作目录不可用");
-    safe_chain(&root, &root.join(".group"))?;
-    let ws = Workspace::for_group(&root, gid)?;
-    safe_chain(&root, &ws.group_dir())?;
+    if let Action::Report { id, attempt, .. } = action {
+        return report::build(&db, gid, &id, attempt, current_workspace(gid).ok().as_ref());
+    }
+    let ws = current_workspace(gid)?;
     match action {
         Action::Log { id, attempt } => {
             let log: String = db
@@ -141,13 +137,8 @@ pub fn execute(sessions: &Sessions, gid: &str, action: Action) -> Result<Value> 
                 )
                 .context("未找到本次日志")?;
             let path = PathBuf::from(log);
-            validate_log(&ws, &path)?;
-            let mut f = File::open(path).context("日志已清理或尚未生成")?;
-            let start = f.metadata()?.len().saturating_sub(65536);
-            f.seek(SeekFrom::Start(start))?;
-            let mut buf = vec![];
-            f.take(65536).read_to_end(&mut buf)?;
-            Ok(json!({"text":String::from_utf8_lossy(&buf),"truncated":start>0}))
+            let (text, truncated) = read_log(&ws, &path)?;
+            Ok(json!({"text":text,"truncated":truncated}))
         }
         Action::Preview { id, index } => preview(&ws, &lookup(&db, gid, &id)?, index),
         Action::Adopt {
@@ -449,4 +440,29 @@ fn adopt(ws: &Workspace, t: &ParallelTask, index: usize, revision: &str) -> Resu
         apply_checked(ws.root(), d, &chosen, false)?;
     }
     Ok(json!({"backup":backup}))
+}
+
+fn current_workspace(gid: &str) -> Result<Workspace> {
+    let root = config::load()?
+        .groups
+        .into_iter()
+        .find(|g| g.id == gid)
+        .and_then(|g| g.workspace)
+        .context("请先为群选择工作目录")?;
+    let root = PathBuf::from(root);
+    ensure!(root.is_absolute() && root.is_dir(), "工作目录不可用");
+    safe_chain(&root, &root.join(".group"))?;
+    let ws = Workspace::for_group(&root, gid)?;
+    safe_chain(&root, &ws.group_dir())?;
+    Ok(ws)
+}
+
+fn read_log(ws: &Workspace, path: &Path) -> Result<(String, bool)> {
+    validate_log(ws, path)?;
+    let mut f = File::open(path).context("日志已清理或尚未生成")?;
+    let start = f.metadata()?.len().saturating_sub(65536);
+    f.seek(SeekFrom::Start(start))?;
+    let mut buf = vec![];
+    f.take(65536).read_to_end(&mut buf)?;
+    Ok((String::from_utf8_lossy(&buf).into_owned(), start > 0))
 }

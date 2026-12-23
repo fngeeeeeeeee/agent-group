@@ -180,10 +180,30 @@ pub fn resume_batch(
 }
 
 #[tauri::command]
-pub async fn task_center(sessions: State<'_, Sessions>, group_id: String, action: orchestrator::management::Action) -> Result<serde_json::Value, String> {
+pub async fn task_center(app: AppHandle, sessions: State<'_, Sessions>, group_id: String, action: orchestrator::management::Action) -> Result<serde_json::Value, String> {
     let sessions = sessions.inner().clone();
-    tokio::task::spawn_blocking(move || orchestrator::management::execute(&sessions, &group_id, action))
-        .await.map_err(|e| e.to_string())?.map_err(|e| format!("{e:#}"))
+    tokio::task::spawn_blocking(move || {
+        use orchestrator::management::Action;
+        use tauri_plugin_dialog::DialogExt;
+        let preview = match &action {
+            Action::Report { preview, .. } => preview.clone(),
+            _ => None,
+        };
+        let result = orchestrator::management::execute(&sessions, &group_id, action)
+            .map_err(|e| format!("{e:#}"))?;
+        let Some(preview) = preview else { return Ok(result) };
+        let report = result["text"].as_str().ok_or("无法生成诊断报告")?;
+        if report != preview {
+            return Err("调用状态或日志已变化，请刷新报告并重新核对".to_string());
+        }
+        let Some(file) = app.dialog().file().add_filter("文本文件", &["txt"])
+            .set_file_name("agent-group-report.txt").blocking_save_file() else {
+            return Ok(serde_json::json!({"saved":false}));
+        };
+        let path = file.into_path().map_err(|_| "请选择本地文件")?;
+        orchestrator::management::save_report(&path, report).map_err(|e| e.to_string())?;
+        Ok(serde_json::json!({"saved":true}))
+    }).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

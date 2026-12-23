@@ -233,6 +233,10 @@ Connection diagnostics appear on the empty home screen and in group creation and
 | `@并行` + a structured task list | Dispatch to several members at once (requires at least two members besides the Leader) |
 | `@done` | The Leader closes the round |
 
+**Task diagnostics in source builds.** Select a task in “任务中心”, open “诊断报告” and choose an attempt. Earlier failures remain available after a successful retry. Check the preview before copying it or saving a new TXT file. Existing files are never overwritten. Refresh if the report changes before saving.
+
+Reports contain only the app version, attempt number, status, fixed troubleshooting advice and log line counts. Analysis uses stored error details and up to the last 64 KiB of the local log when available. Categories are suggestions. There is no automatic retry or upload. Share only the report, since raw logs and screenshots may contain sensitive information.
+
 **Task context in source builds.** The first request sends the user task once. Serial handoffs and leader summaries retain the full task and incoming message. The app selects up to four excerpts of 220 characters each from the current task's twelve most recent successful replies. When the board goal matches, each of four progress categories contributes at most two entries of 100 characters each. An ellipsis marks an omitted middle section.
 
 Parallel workers receive their own assignment, role and shared goal. Local excerpts preserve the original records and require no additional model calls. Ask the agents to consult the chat or board for details from previous tasks. Actual usage depends on the model and its tools.
@@ -399,7 +403,7 @@ cargo check
 cargo test                                     # Rust tests
 ```
 
-The frontend build, 121 Rust tests and 26 Node tests passed locally on 2026-12-23.
+The frontend build, 123 Rust tests and 26 Node tests passed locally on 2026-12-23.
 Two environment-dependent Rust tests are skipped by default. Live accounts and desktop takeover require separate verification.
 
 ### Windows builds

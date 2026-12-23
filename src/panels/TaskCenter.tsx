@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { IS_TAURI, taskCenter } from "../api";
 import { AGENTS, workspaceLocked, type Group, type ParallelTask } from "../types";
 import { TASK_STATE } from "./RunDock";
+import { copyText } from "../ui/clipboard";
 import TaskDiff from "./TaskDiff";
 import TaskStorage from "./TaskStorage";
 import "../styles/tasks.css";
@@ -33,28 +34,61 @@ function duration(t: ParallelTask, now: number) {
   return secs < 60 ? secs + " 秒" : Math.floor(secs/60) + " 分 " + secs%60 + " 秒";
 }
 
-function TaskLog({gid,task}: {gid:string;task:ParallelTask}) {
+type View = "report" | "log";
+
+function AttemptView({gid, task, mode}: {gid: string; task: ParallelTask; mode: View}) {
   const [attempt, choose] = useState(task.attempt);
-  const [content, setContent] = useState("");
   const [version, reload] = useState(0);
-  useEffect(()=>{
-    let active = true;
-    setContent("正在读取…");
-    taskCenter<{text:string;truncated:boolean}>(gid,{kind:"log",id:task.id,attempt})
-      .then(r=>{if (active) setContent((r.truncated ? "仅显示末尾 64 KiB\n" : "") + (r.text || "暂无内容"));})
-      .catch(e=>{if (active) setContent(String(e));});
-    return ()=>{active=false;};
-  },[gid,task.id,attempt,version]);
+  const report = mode === "report";
   return <section>
     <div className="tc-row">
+      <strong>{report ? "脱敏诊断预览" : "本地原始日志"}</strong>
       <select value={attempt} aria-label="日志调用次数" onChange={e=>choose(Number(e.target.value))}>
         {Array.from({length:task.attempt},(_,i)=><option key={i} value={i+1}>第 {i+1} 次调用</option>)}
       </select>
-      <button onClick={()=>reload(v=>v+1)}>刷新日志</button>
+      <button onClick={()=>reload(v=>v+1)}>{report ? "刷新报告" : "刷新日志"}</button>
     </div>
-    <p>本地日志可能包含敏感信息，请谨慎分享。</p>
-    <pre>{content}</pre>
+    <AttemptContent key={[mode,attempt,version,task.state].join("-")}
+      gid={gid} id={task.id} attempt={attempt} mode={mode} />
   </section>;
+}
+
+function AttemptContent({gid,id,attempt,mode}: {gid:string; id:string; attempt:number; mode:View}) {
+  const [content, setContent] = useState("");
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(()=>{
+    let active = true;
+    taskCenter<{text:string; truncated?:boolean}>(gid,{kind:mode,id,attempt})
+      .then(r=>{if (active) setContent((r.truncated ? "仅显示末尾 64 KiB\n" : "") + (r.text || "暂无内容"));})
+      .catch(e=>{if (active) setNotice(String(e));});
+    return ()=>{active=false;};
+  },[gid,id,attempt,mode]);
+
+  async function share(save: boolean) {
+    setBusy(true);
+    setNotice("");
+    try {
+      if (save) {
+        const result = await taskCenter<{saved:boolean}>(gid,{kind:"report",id,attempt,preview:content});
+        setNotice(result.saved ? "已保存脱敏报告" : "已取消保存");
+      } else {
+        setNotice(await copyText(content) ? "已复制脱敏报告" : "复制失败，请手动选择报告文字");
+      }
+    } catch (e) { setNotice(String(e)); }
+    finally { setBusy(false); }
+  }
+
+  return <>
+    <p>{mode === "report" ? "仅分享下方预览。报告不含任务原文、成员名、路径、账号或日志原文。" :
+      "本地日志可能包含敏感信息，请谨慎分享。"}</p>
+    {content && <pre>{content}</pre>}
+    {mode === "report" && content && <div className="tc-row">
+      <button disabled={busy} onClick={()=>void share(false)}>复制脱敏报告</button>
+      <button disabled={busy} onClick={()=>void share(true)}>另存为 TXT</button>
+    </div>}
+    <p role="status">{notice || (!content ? "正在读取…" : "")}</p>
+  </>;
 }
 
 export default function TaskCenter({group,initialId,onClose,retry,stopGroup,retryGroup}: Props) {
@@ -65,7 +99,7 @@ export default function TaskCenter({group,initialId,onClose,retry,stopGroup,retr
   const [now,setNow] = useState(Date.now);
   const [error,setError] = useState("");
   const [version,reload] = useState(0);
-  const [log,setLog] = useState(false);
+  const [view,setView] = useState<View | null>(null);
   const gid = group.id;
   const live = group.parallelTasks ?? [];
   const active = group.session === "running" || group.session === "paused";
@@ -116,7 +150,7 @@ export default function TaskCenter({group,initialId,onClose,retry,stopGroup,retr
             <button onClick={()=>{setError("");refresh();}}>刷新</button>
           </div>
           {tasks.map(t=><button key={t.id} className="tc-item" aria-pressed={task?.id===t.id}
-            onClick={()=>{select(t.id);setLog(false);setError("");}}>
+            onClick={()=>{select(t.id);setView(null);setError("");}}>
             <strong>{t.member}</strong> <span data-state={t.state}>{TASK_STATE[t.state]}</span>
             <div>{t.task}</div>
             <small>第 {t.attempt || 1} 次 · {duration(t,now)}
@@ -140,8 +174,16 @@ export default function TaskCenter({group,initialId,onClose,retry,stopGroup,retr
                 <button className="tc-danger" onClick={()=>stop(task)}>仅停止此任务</button>}
               {parallel && retryable && pending && !review &&
                 <button onClick={()=>retry(task.id)}>{task.state==="unconfirmed"?"已核对，重新执行":"仅重试此任务"}</button>}
-              {IS_TAURI && !!task.attempt && <button onClick={()=>setLog(!log)}>{log ? "返回详情" : "查看日志"}</button>}
+              {IS_TAURI && !!task.attempt && <>
+                <button aria-pressed={view==="report"} onClick={()=>setView(view==="report" ? null : "report")}>
+                  {view==="report" ? "返回详情" : "诊断报告"}
+                </button>
+                <button aria-pressed={view==="log"} onClick={()=>setView(view==="log" ? null : "log")}>
+                  {view==="log" ? "返回详情" : "查看日志"}
+                </button>
+              </>}
             </div>
+            {view ? <AttemptView gid={gid} task={task} mode={view}/> : <>
             <div className="tc-goal">{task.task}</div>
             {task.native && <section>
               <strong>{task.native.label ?? "Codex 原生会话"}</strong>
@@ -156,7 +198,6 @@ export default function TaskCenter({group,initialId,onClose,retry,stopGroup,retr
             {failureHint(task) && <div className="tc-warning">{failureHint(task)}</div>}
             {task.detail && <details><summary>查看详情</summary><pre>{task.detail}</pre></details>}
             {parallel && active && retryable && <p>其余成员结束后可手动重试。</p>}
-            {log ? <TaskLog gid={gid} task={task}/> : <>
               {task.reply && <details><summary>成员回复</summary><pre>{task.reply}</pre></details>}
               {task.delivery?.conflicts.map(s=><p key={s}>{s}</p>)}
               {!!task.delivery?.changes?.length && <TaskDiff gid={gid} task={task} review={parallel && !!review} refresh={refresh}/>}
