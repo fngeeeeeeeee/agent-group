@@ -13,15 +13,15 @@ Turn the AI command-line tools installed on your machine into a team that actual
 [![Windows](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D4?logo=windows&logoColor=white)](#)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 
-[![Download Windows installer](https://img.shields.io/badge/Download-Windows%20x64%20installer-2ea44f?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/fngeeeeeeeee/agent-group/releases/download/v0.1.2/agent-group_0.1.2_x64-setup.exe)
-[![Release](https://img.shields.io/badge/Release-v0.1.2%20preview-7c8cff?style=for-the-badge)](https://github.com/fngeeeeeeeee/agent-group/releases/tag/v0.1.2)
+[![Download Windows installer](https://img.shields.io/badge/Download-Windows%20x64%20installer-2ea44f?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/fngeeeeeeeee/agent-group/releases/download/v0.1.3/agent-group_0.1.3_x64-setup.exe)
+[![Release](https://img.shields.io/badge/Release-v0.1.3%20preview-7c8cff?style=for-the-badge)](https://github.com/fngeeeeeeeee/agent-group/releases/tag/v0.1.3)
 
 <sub>English · [简体中文](./README.md)</sub>
 
 </div>
 
 > [!WARNING]
-> `v0.1.2` is a **pre-release**. The installer is **unsigned**, so Windows SmartScreen will
+> `v0.1.3` is a **pre-release**. The installer is **unsigned**, so Windows SmartScreen will
 > block it once (“More info → Run anyway”). Back up `%APPDATA%\agent-group` and your group
 > working directories before upgrading.
 
@@ -168,18 +168,20 @@ existing uncommitted change in the main directory it **pauses the summary**. Com
 
 ## Download and install
 
-**[⬇ Download the Windows x64 installer (v0.1.2 preview, ~3.5 MB)](https://github.com/fngeeeeeeeee/agent-group/releases/download/v0.1.2/agent-group_0.1.2_x64-setup.exe)**
+Version 0.1.3 adds member roles, reusable teams, chat search, local context excerpts and task diagnostics with redacted exports.
+
+**[⬇ Download the Windows x64 installer (v0.1.3 preview, ~3.5 MB)](https://github.com/fngeeeeeeeee/agent-group/releases/download/v0.1.3/agent-group_0.1.3_x64-setup.exe)**
 
 | Item | Value |
 |---|---|
-| Installer | `agent-group_0.1.2_x64-setup.exe` |
-| SHA-256 | [SHA256SUMS.txt](https://github.com/fngeeeeeeeee/agent-group/releases/download/v0.1.2/SHA256SUMS.txt) |
+| Installer | `agent-group_0.1.3_x64-setup.exe` |
+| SHA-256 | [SHA256SUMS.txt](https://github.com/fngeeeeeeeee/agent-group/releases/download/v0.1.3/SHA256SUMS.txt) |
 | Platform | Windows 10 / 11 x64 |
 | Signing | Unsigned (SmartScreen will warn) |
 | Runtime | WebView2 (bundled on Windows 11; may need an install on Windows 10) |
 
 The installer contains only the app — **no model accounts**. No Rust toolchain or frontend
-build is needed to use it. The previous `v0.1.1` stays on the Releases page for rollback.
+build is needed to use it. Version `v0.1.2` remains available. Back up app data before rolling back because saving settings in the older version may discard roles and templates.
 
 ### Prepare at least one local CLI (logged in)
 
@@ -233,19 +235,19 @@ Connection diagnostics appear on the empty home screen and in group creation and
 | `@并行` + a structured task list | Dispatch to several members at once (requires at least two members besides the Leader) |
 | `@done` | The Leader closes the round |
 
-**Task diagnostics in source builds.** Select a task in “任务中心”, open “诊断报告” and choose an attempt. Earlier failures remain available after a successful retry. Check the preview before copying it or saving a new TXT file. Existing files are never overwritten. Refresh if the report changes before saving.
+**Task diagnostics.** Select a task in “任务中心”, open “诊断报告” and choose an attempt. Earlier failures remain available after a successful retry. Check the preview before copying it or saving a new TXT file. Existing files are never overwritten. Refresh if the report changes before saving.
 
 Reports contain only the app version, attempt number, status, fixed troubleshooting advice and log line counts. Analysis uses stored error details and up to the last 64 KiB of the local log when available. Categories are suggestions. There is no automatic retry or upload. Share only the report, since raw logs and screenshots may contain sensitive information.
 
-**Task context in source builds.** The first request sends the user task once. Serial handoffs and leader summaries retain the full task and incoming message. The app selects up to four excerpts of 220 characters each from the current task's twelve most recent successful replies. When the board goal matches, each of four progress categories contributes at most two entries of 100 characters each. An ellipsis marks an omitted middle section.
+**Task context.** The first request sends the user task once. Serial handoffs and leader summaries retain the full task and incoming message. The app selects up to four excerpts of 220 characters each from the current task's twelve most recent successful replies. When the board goal matches, each of four progress categories contributes at most two entries of 100 characters each. An ellipsis marks an omitted middle section.
 
 Parallel workers receive their own assignment, role and shared goal. Local excerpts preserve the original records and require no additional model calls. Ask the agents to consult the chat or board for details from previous tasks. Actual usage depends on the model and its tools.
 
-**Chat search in source builds.** Click the magnifier or press `Ctrl+F` to search the current group's loaded messages. Filter by sender with or without a keyword. Literal, case-insensitive matches appear newest first in batches of 50. Select a result to highlight the original message, press Enter for the latest match, or Esc to close.
+**Chat search.** Click the magnifier or press `Ctrl+F` to search the current group's loaded messages. Filter by sender with or without a keyword. Literal, case-insensitive matches appear newest first in batches of 50. Select a result to highlight the original message, press Enter for the latest match, or Esc to close.
 
 Renamed members retain their history through instance IDs. Older messages without IDs are listed separately under their original names. Search runs locally without model calls. Switching groups clears the filters.
 
-**Roles and team templates in source builds.** In “发起群聊”, choose “软件开发团队” for a Codex lead and three DeepSeek members covering frontend, backend and review. Both CLIs must be available. Expand each member to inspect the instructions.
+**Roles and team templates.** In “发起群聊”, choose “软件开发团队” for a Codex lead and three DeepSeek members covering frontend, backend and review. Both CLIs must be available. Expand each member to inspect the instructions.
 
 Open the member panel and use “设置角色” or “编辑角色”, then “保存角色”. The leader receives the team's duties. Individual instructions are appended only to that member's requests. They are stored locally and sent to the model, so keep secrets out. Roles do not grant permissions. Retries use the original role snapshot.
 
@@ -285,7 +287,7 @@ npm install
 
 # NSIS installer (downloads the NSIS toolchain on first run)
 .\scripts\tauri.cmd build -- --bundles nsis
-# Output: src-tauri\target\release\bundle\nsis\agent-group_0.1.2_x64-setup.exe
+# Output: src-tauri\target\release\bundle\nsis\agent-group_0.1.3_x64-setup.exe
 ```
 
 `scripts\tauri.cmd` uses the current user's Rust environment (`CARGO_HOME` or
@@ -415,7 +417,7 @@ Open the successful run for your commit and download `agent-group-windows-x64-<c
 ### Publishing a Windows preview
 
 1. Update the app version together in `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `src-tauri/Cargo.lock`. CI checks these on every run. Wait for main to pass.
-2. When ready to publish, create and push a new tag on the verified commit. Use lowercase `v` followed by the exact three-part version, for example `v0.1.2`. Leave existing tags in place.
+2. When ready to publish, create and push a new tag on the verified commit. Use lowercase `v` followed by the exact three-part version, for example `v0.1.3`. Leave existing tags in place.
 3. Check [Releases](https://github.com/fngeeeeeeeee/agent-group/releases) for the pre-release with both executables and checksums. Only a new version tag push publishes a preview. Branch pushes, pull requests and manual builds never publish. Check for existing drafts or releases before retrying a failed publication.
 
 > **Rebuild with `build -- --no-bundle` after any Rust command change**, otherwise you run a
@@ -436,9 +438,9 @@ Open the successful run for your commit and download `agent-group-windows-x64-<c
 | Native client takeover | Inspect / take over / hand back the same task in vendor clients | Integrated; tested with Codex and DeepSeek, Claude Code and Antigravity pending |
 | DeepSeek desktop dispatch | Harness plugin submit, approval hints, extra instructions, stop, per-turn hand-back | Backend flow passes; real sidebar UI verification pending |
 | Interface redesign | Dark / light themes, glass panels, avatars, bubbles, running-state motion | Done, shipped in v0.1.1 |
-| Windows distribution | CLI discovery, account hints, empty-home onboarding, NSIS installer | Done; v0.1.2 pre-release published |
+| Windows distribution | CLI discovery, account hints, empty-home onboarding, NSIS installer | Done; v0.1.3 pre-release published |
 | Phase 5 wrap-up | Clean-machine install / upgrade / uninstall verification, code signing | Pending |
-| Chat search | Filter by sender or text and jump to the original message | Available in source builds |
+| Chat search | Filter by sender or text and jump to the original message | v0.1.3 |
 | Further enhancements | Standalone task panel, error taxonomy, file diff preview, log cleanup | Pending |
 
 ---

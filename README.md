@@ -13,15 +13,15 @@
 [![Windows](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D4?logo=windows&logoColor=white)](#)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 
-[![下载 Windows 安装包](https://img.shields.io/badge/Download-Windows%20x64%20installer-2ea44f?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/fngeeeeeeeee/agent-group/releases/download/v0.1.2/agent-group_0.1.2_x64-setup.exe)
-[![Release](https://img.shields.io/badge/Release-v0.1.2%20preview-7c8cff?style=for-the-badge)](https://github.com/fngeeeeeeeee/agent-group/releases/tag/v0.1.2)
+[![下载 Windows 安装包](https://img.shields.io/badge/Download-Windows%20x64%20installer-2ea44f?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/fngeeeeeeeee/agent-group/releases/download/v0.1.3/agent-group_0.1.3_x64-setup.exe)
+[![Release](https://img.shields.io/badge/Release-v0.1.3%20preview-7c8cff?style=for-the-badge)](https://github.com/fngeeeeeeeee/agent-group/releases/tag/v0.1.3)
 
 <sub>[English](./README.en.md) · 简体中文</sub>
 
 </div>
 
 > [!WARNING]
-> `v0.1.2` 是**预发布版**。安装包**未签名**，Windows SmartScreen 会拦截一次（“更多信息 → 仍要运行”）。
+> `v0.1.3` 是**预发布版**。安装包**未签名**，Windows SmartScreen 会拦截一次（“更多信息 → 仍要运行”）。
 > 升级前请备份 `%APPDATA%\agent-group` 与群工作目录。
 
 ![agent-group 工作台：左侧群聊、中间对话、右侧任务板、底部运行记录](docs/screenshots/workspace-dark.png)
@@ -157,18 +157,20 @@ flowchart LR
 
 ## 下载与安装
 
-**[⬇ 下载 Windows x64 安装包（v0.1.2 预发布版，约 3.5 MB）](https://github.com/fngeeeeeeeee/agent-group/releases/download/v0.1.2/agent-group_0.1.2_x64-setup.exe)**
+[v0.1.3 更新说明](./docs/v0.1.3.md) · 新增成员角色、群聊模板、聊天搜索、任务上下文摘录和脱敏诊断报告。
+
+**[⬇ 下载 Windows x64 安装包（v0.1.3 预发布版，约 3.5 MB）](https://github.com/fngeeeeeeeee/agent-group/releases/download/v0.1.3/agent-group_0.1.3_x64-setup.exe)**
 
 | 项 | 值 |
 |---|---|
-| 安装包 | `agent-group_0.1.2_x64-setup.exe` |
-| SHA-256 | [SHA256SUMS.txt](https://github.com/fngeeeeeeeee/agent-group/releases/download/v0.1.2/SHA256SUMS.txt) |
+| 安装包 | `agent-group_0.1.3_x64-setup.exe` |
+| SHA-256 | [SHA256SUMS.txt](https://github.com/fngeeeeeeeee/agent-group/releases/download/v0.1.3/SHA256SUMS.txt) |
 | 平台 | Windows 10 / 11 x64 |
 | 签名 | 未签名（SmartScreen 会提示） |
 | 运行时 | WebView2（Windows 11 自带；Windows 10 可能需安装） |
 
 安装包只包含群聊应用本身，**不含任何人的模型账号**。使用安装包无需安装 Rust 或构建前端。
-旧版 `v0.1.1` 保留在 Releases 中，供回退使用。
+旧版 `v0.1.2` 仍可下载。回退前请备份应用数据，旧版保存配置时可能丢失角色和模板。
 
 ### 至少准备一个本机 CLI（并已登录）
 
@@ -206,25 +208,25 @@ flowchart LR
 3. 给 Leader 发送「请用 @并行 分配三个独立任务，DeepSeek-1 检查前端、DeepSeek-2 检查后端、DeepSeek-3 检查测试，全部返回后汇总」。也可在首行用 `@DeepSeek-2` 直接点名。同一账号共享限额，服务可能排队或限流。
 4. 在「任务中心」按实例查看进度、停止和手动重试。需要原生接管时，事先在设置中开启并[配置 Harness 插件](scripts/deepseek-desktop-smoke.md)。接管后在原客户端处理审批或补充指令，完成后点「交还此任务」。在归档批次中恢复时保持原来的接管设置。
 
-### 导出任务诊断报告（源码版）
+### 导出任务诊断报告
 
 在「任务中心」选任务，点「诊断报告」，再按调用次数选择要核对的一次。重试成功后仍可查看之前的失败。核对预览后点「复制脱敏报告」或「另存为 TXT」。请选择新文件名，已有文件不会被覆盖。运行中状态可能变化，保存前如有提示请刷新报告。
 
 报告仅包含程序版本、调用序号、状态、固定的诊断建议和日志行数统计。应用在本机分析错误详情与日志末尾最多 64 KiB，日志缺失时只用存档。分类仅供排查，不会自动重试或上传。请分享预览文字或导出的 TXT，原始日志和任务中心截图仍可能含敏感信息。
 
-### 任务上下文（源码版）
+### 任务上下文
 
 首轮只发送一份用户任务。后续普通转交和 Leader 汇总保留完整目标和当前来信，按需查阅群聊文件。应用在本地从本次任务最近 12 条成功回复中选取最多 4 条摘录，单条正文最多 220 字。任务板目标匹配时，另附阻塞、进行中、待办、完成各最多 2 条，每条最多 100 字。长条目保留首尾，中间用「…」标记。限制仅针对背景摘录。
 
 并行成员仍只接收各自分工、角色和共同目标。摘录不增加模型调用，不删改原记录。若任务依赖上一轮的细节，可直接要求成员查阅群聊记录或任务板。实际额度消耗取决于模型和工具调用。
 
-### 搜索当前群聊（源码版）
+### 搜索当前群聊
 
 点击标题栏的放大镜或按 `Ctrl+F`，输入消息正文里的文字，也可以只选发送者。搜索不区分英文大小写，代码和文件路径按字面匹配。结果从新到旧排列，每次显示 50 条。点击某条结果可定位并高亮原消息，按 Enter 跳转到最新匹配项，Esc 关闭搜索。
 
 改名后可按现在的成员名查找带实例编号的旧消息。没有实例编号的历史消息按原署名单列。搜索只读取本群已加载的聊天记录，不调用模型，切群会清空筛选。
 
-### 角色和群聊模板（源码版）
+### 角色和群聊模板
 
 - 在「发起群聊」中选「软件开发团队」，展开成员可查看分工。Codex 负责派活和汇总，三个 DeepSeek 分别负责前端、后端、代码审查。需要本机两种 CLI 都可用。
 - 点群标题旁的成员入口，选择「设置角色」或「编辑角色」，填写职责和个人提示词，点「保存角色」。Leader 收到成员职责，个人提示词只附加到该成员的请求。内容保存在本机并会发送给对应模型，请勿填写密钥。角色不改变权限。手动重试沿用原任务的角色快照。
@@ -267,7 +269,7 @@ npm install
 
 # 生成 NSIS 安装包（首次会联网下载 NSIS 工具链）
 .\scripts\tauri.cmd build -- --bundles nsis
-# 产物：src-tauri\target\release\bundle\nsis\agent-group_0.1.2_x64-setup.exe
+# 产物：src-tauri\target\release\bundle\nsis\agent-group_0.1.3_x64-setup.exe
 ```
 
 `scripts\tauri.cmd` 会沿用当前用户的 Rust 环境（`CARGO_HOME` 或 `%USERPROFILE%\.cargo\bin`），
@@ -391,7 +393,7 @@ cargo test                                     # Rust 测试
 ### 发布 Windows 预览版
 
 1. 在同一提交中同步 `package.json`、`package-lock.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` 和 `src-tauri/Cargo.lock` 的应用版本。每次 CI 都会检查这些版本。等待 main 构建通过。
-2. 仅在确定要公开发布时，给验收过的提交创建新标签并推送。标签为小写 `v` 加三段数字，须与应用版本完全相同，例如 `v0.1.2`。不要移动现有标签。
+2. 仅在确定要公开发布时，给验收过的提交创建新标签并推送。标签为小写 `v` 加三段数字，须与应用版本完全相同，例如 `v0.1.3`。不要移动现有标签。
 3. 打开 [Releases](https://github.com/fngeeeeeeeee/agent-group/releases) 核对预发布版的 EXE、安装包和校验文件。只有新标签推送才会触发预发布，普通分支、PR 和手动构建都不会发布。发布失败时先检查同名草稿和现有版本，避免重复上传。
 
 > **改过任何 Rust 命令后必须重新执行 `build -- --no-bundle`**，否则运行的是旧 exe。
@@ -411,9 +413,9 @@ cargo test                                     # Rust 测试
 | 原生客户端接管 | 官方客户端查看 / 接管 / 交还同一任务 | 已接入；Codex、DeepSeek 有实测，Claude Code、Antigravity 待验收 |
 | DeepSeek 桌面派发 | Harness 插件提交、审批提示、补充指令、停止、按回合交还 | 后台流程已通过；真实侧栏界面验收待做 |
 | 界面重制 | 深浅主题、玻璃面板、头像、气泡、运行状态动效 | 已完成，随 v0.1.1 发布 |
-| Windows 分发 | CLI 自动发现、账号提示、空群首页引导、NSIS 安装包 | 已完成；v0.1.2 预发布版已发布 |
+| Windows 分发 | CLI 自动发现、账号提示、空群首页引导、NSIS 安装包 | 已完成；v0.1.3 预发布版已发布 |
 | Phase 5 收尾 | 独立机器安装 / 升级 / 卸载验收、代码签名 | 待办 |
-| 聊天检索 | 按正文和发送者筛选、跳转原文 | 源码版已完成 |
+| 聊天检索 | 按正文和发送者筛选、跳转原文 | v0.1.3 |
 | 后续增强 | 独立任务面板、错误分类、文件差异预览、日志清理 | 待办 |
 
 ---
