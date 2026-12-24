@@ -1,0 +1,52 @@
+/* 群头右侧的下拉菜单 */
+.ag-menu-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+}
+
+.ag-menu {
+  position: absolute;
+  top: calc(100% - 6px);
+  right: var(--spacing-2);
+  z-index: 21;
+  min-width: 150px;
+  display: flex;
+  flex-direction: column;
+  padding: var(--spacing-1);
+  background: var(--color-background-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-element);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+}
+
+.ag-menu button {
+  all: unset;
+  padding: var(--spacing-2);
+  border-radius: calc(var(--radius-element) - 2px);
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+}
+
+.ag-menu button:hover {
+  background: var(--color-overlay-hover);
+}
+
+.ag-menu-danger {
+  color: var(--color-text-error);
+}
+
+/* 右键菜单：按鼠标位置定位，覆盖 .ag-menu 自身的绝对定位 */
+.ag-menu.ag-ctxmenu {
+  position: fixed;
+  top: auto;
+  right: auto;
+  z-index: 31;
+  min-width: 180px;
+}
+
+.ag-menu-divider {
+  height: 1px;
+  margin: 4px 2px;
+  background: var(--color-border);
+}

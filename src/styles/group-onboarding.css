@@ -1,0 +1,113 @@
+/* 一个群都没有时的空态 */
+.ag-empty {
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--spacing-3);
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 520px;
+  margin: 0 auto;
+  padding: 5vh var(--spacing-5) var(--spacing-5);
+}
+
+.ag-account, .ag-setup {
+  grid-column: 2 / -1;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.ag-setup {
+  display: grid;
+  justify-items: start;
+  gap: var(--spacing-3);
+  width: 100%;
+  user-select: text;
+}
+
+.ag-setup strong { color: var(--color-text-primary); }
+.ag-setup summary { cursor: pointer; }
+
+.ag-empty-title {
+  margin: 0;
+  font-family: var(--font-family-heading);
+  font-size: var(--font-size-2xl);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: -0.02em;
+}
+
+.ag-empty-lede {
+  margin: 0;
+  line-height: 1.7;
+  color: var(--color-text-secondary);
+}
+
+.ag-empty-steps {
+  display: grid;
+  gap: var(--spacing-2);
+  margin: var(--spacing-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ag-empty-steps li {
+  display: grid;
+  grid-template-columns: 1.5rem 1fr;
+  gap: var(--spacing-2);
+  align-items: baseline;
+}
+
+.ag-empty-steps li > span:first-child {
+  font-family: var(--font-family-code);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+}
+
+.ag-body[data-board="overlay"] .ag-col--board {
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: 23;
+  width: min(90%, max(224px, min(var(--ag-board-width), 400px)));
+  box-sizing: border-box;
+  background: var(--color-background-surface);
+  border-inline-start: 1px solid var(--color-border);
+  box-shadow: -8px 0 24px rgb(0 0 0 / 20%);
+}
+
+.ag-board-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 22;
+  background: rgb(0 0 0 / 22%);
+}
+
+.ag-native-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  padding-inline: var(--spacing-2);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+}
+
+.ag-parallel-task {
+  display: grid;
+  justify-items: start;
+  gap: var(--spacing-1);
+  padding-block: var(--spacing-1);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.ag-parallel-task > details, .ag-conflicts {
+  color: var(--color-text-error);
+}
+
+.ag-delivery {
+  min-width: 0;
+  color: var(--color-text-secondary);
+  user-select: text;
+}
