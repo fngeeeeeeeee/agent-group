@@ -8,19 +8,6 @@ pub(crate) enum Next {
     Done,
 }
 
-pub(super) fn route_reply(
-    job: &ChatStart,
-    sender: &str,
-    answer: &str,
-    members: &[mention::Member],
-) -> Result<mention::Routing, String> {
-    let routed = match mention::extract_target(answer) {
-        Some(name) => format!("@{}", resolve_name(job, &name)?),
-        None => answer.to_owned(),
-    };
-    Ok(mention::route(sender, &routed, members))
-}
-
 impl RetryCheckpoint {
     pub(crate) fn pending_dispatch(&self) -> bool {
         self.call.pending_dispatch
