@@ -52,7 +52,9 @@
 .tc-list label { border-top: 1px solid var(--line); cursor: pointer; padding: 12px 0; }
 .tc-list label > div { flex: 1; }
 .tc-list input { appearance: auto; accent-color: var(--accent); }
-.tc-actions { flex-shrink: 0; max-height: 40%; }
+.tc-actions { flex-shrink: 0; max-height: 44%; padding-block: 6px; }
+.tc-actions .tc-row { margin-block: 6px; gap: 8px; }
+.tc-actions pre { margin-block: 4px; }
 
 .ag-team-row { display: flex; gap: 8px; align-items: center; }
 .ag-team-row .ag-input { flex: 1; min-width: 0; }

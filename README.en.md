@@ -323,6 +323,10 @@ npm install
 Git worktrees for parallel attempts live under
 `%USERPROFILE%\.codex\worktrees\<random id>\<repo name>`. After a run, “任务中心 → 磁盘清理” lists the group’s logs, diff caches, copies and worktrees by size. Save unmerged work before confirming permanent deletion. Cleanup may remove historical logs and previews. Conflict backups are kept.
 
+- Filter by category or last modification (7, 30 or 90 days). Each category shows a count and size. Folder age accounts for the newest entry inside it. Protected backups are shown separately.
+- Quick selection replaces the current selection with visible successful call logs and reviewed, conflict-free diff caches at least 30 days old. Failed logs, copies and worktrees require individual selection. Changing filters clears selection. There is no scheduled deletion.
+- New CLI logs, native Codex and DeepSeek run logs, and Codex server logs are capped at 4 MiB per file. Overflow removes the middle while preserving the beginning and latest output. The application still parses the full reply. Existing files are unchanged. Only marked server logs associated with a recorded attempt appear in the list.
+
 **Application data:**
 
 ```
@@ -411,7 +415,7 @@ cargo check
 cargo test                                     # Rust tests
 ```
 
-The frontend build, 135 Rust tests and 29 Node tests passed locally on 2026-12-24.
+The frontend build, 140 Rust tests and 31 Node tests passed locally on 2026-12-24.
 Three environment-dependent Rust tests are skipped by default. Live accounts and desktop takeover require separate verification.
 
 ### Windows builds
@@ -447,7 +451,7 @@ Open the successful run for your commit and download `agent-group-windows-x64-<c
 | Windows distribution | CLI discovery, account hints, empty-home onboarding, NSIS installer | Done; v0.1.3 pre-release published |
 | Phase 5 wrap-up | Clean-machine install / upgrade / uninstall verification, code signing | Pending |
 | Chat search | Filter by sender or text and jump to the original message | v0.1.3 |
-| Further enhancements | Standalone task panel, error taxonomy, file diff preview, log cleanup | Pending |
+| Task center | Failure diagnostics, file diffs, bounded logs and disk cleanup | Implemented |
 
 ---
 

@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
-use std::fs::{File, OpenOptions};
+use std::fs::OpenOptions;
+use crate::run_log::RunLog;
 use std::io::Write;
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
@@ -50,13 +51,13 @@ impl Drop for TokenFile {
 
 struct Connection {
     socket: Socket,
-    log: File,
+    log: RunLog,
     next_id: u64,
     pending: VecDeque<Value>,
 }
 
 impl Connection {
-    async fn connect(address: &str, token: &str, log: File) -> Result<Self> {
+    async fn connect(address: &str, token: &str, log: RunLog) -> Result<Self> {
         let deadline = Instant::now() + Duration::from_secs(12);
         let socket = loop {
             let mut request = address.into_client_request()?;
@@ -191,7 +192,7 @@ pub(crate) async fn run(
 ) -> Result<Reply> {
     let started = Instant::now();
     let expires = started + req.timeout;
-    let log = File::create(log_path)?;
+    let log = RunLog::create(log_path)?;
     let stderr_path = log_path.with_extension("server.log");
     let (token_file, token) = TokenFile::create()?;
     let address = {
@@ -213,11 +214,13 @@ pub(crate) async fn run(
         stdin_data: None,
     };
     let mut command = process::build_command(&spec);
-    command
-        .stdout(Stdio::null())
-        .stderr(File::create(stderr_path)?);
-    let _server = process::spawn_managed(command)
+    let mut diagnostics = RunLog::create(&stderr_path)?;
+    diagnostics.write_all(crate::run_log::SERVER_HEADER)?;
+    command.stdout(Stdio::null()).stderr(Stdio::piped());
+    let mut server = process::spawn_managed(command)
         .context("无法启动 Codex App Server，需使用支持本机远程终端的 Codex CLI")?;
+    let stderr = server.child.stderr.take().context("无法读取 Codex 服务日志")?;
+    tokio::spawn(diagnostics.drain(stderr));
 
     let mut connection = timeout_at(expires, Connection::connect(&address, &token, log)).await??;
     drop(token_file);
@@ -288,7 +291,7 @@ pub(crate) async fn run(
                     Err(_) if reconnects<2 && !cancel.load(Ordering::Acquire)=>{
                         reconnects+=1;
                         if let Some(mut v)=control.view(){v.label=Some("Codex · 正在重连原会话".into());announce(Some(v));}
-                        let log=connection.log.try_clone()?;
+                        let log=connection.log.clone();
                         connection=timeout(Duration::from_secs(8),async {
                             let mut client=Connection::connect(&address,&token,log).await?;
                             let result=client.request("thread/resume",json!({"threadId":session,"excludeTurns":false})).await?;

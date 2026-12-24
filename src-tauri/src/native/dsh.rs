@@ -2,11 +2,11 @@
 use super::{Client, Control, Phase, View};
 use crate::agent::{self, AgentRequest};
 use crate::config::AgentKind;
+use crate::run_log::RunLog;
 use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    fs::File,
     io::Write,
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
@@ -29,7 +29,7 @@ struct Endpoint {
     token: String,
 }
 
-fn record(file: &mut File, value: Value) -> Result<()> {
+fn record(file: &mut RunLog, value: Value) -> Result<()> {
     writeln!(file, "{value}")?;
     file.sync_data()?;
     Ok(())
@@ -87,7 +87,7 @@ async fn exchange(lines: &mut Reader, writer: &mut Writer, command: &Value) -> R
 
 async fn dispatch(
     req: &AgentRequest,
-    log: &mut File,
+    log: &mut RunLog,
     submitted: &mut bool,
     endpoint: Endpoint,
     cancel: &AtomicBool,
@@ -284,7 +284,7 @@ pub async fn run(
         ),
         "桌面模式仅支持 deepseek-flash，请清除模型覆盖"
     );
-    let mut log = File::create_new(path)?;
+    let mut log = RunLog::create(path)?;
     let endpoint = endpoint()?;
 
     // A completed reply waiting for the user must not expire. A subsequent
@@ -334,7 +334,7 @@ mod tests {
         let endpoint = serde_json::from_str(&line).unwrap();
         let cwd = std::env::temp_dir();
         let path = cwd.join(format!("ag-desktop-{}.log", Uuid::new_v4()));
-        let mut log = File::create_new(&path).unwrap();
+        let mut log = RunLog::create(&path).unwrap();
         let req = AgentRequest {
             prompt: "test".into(),
             cwd,

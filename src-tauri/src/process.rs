@@ -1,4 +1,4 @@
-//! 子进程执行：无黑窗、可超时、可整棵进程树终止、原始日志落盘。
+//! 子进程执行：无黑窗、可超时、可整棵进程树终止、限长日志落盘。
 
 use std::ffi::OsString;
 use std::io::Write;
@@ -158,14 +158,14 @@ pub async fn run_with_cancel(
 
     let mut cmd = build_command(spec);
 
-    let mut log = std::fs::File::create(log_path)
+    let mut log = crate::run_log::RunLog::create(log_path)
         .with_context(|| format!("无法创建日志文件 {}", log_path.display()))?;
     writeln!(log, "$ {} {:?}", spec.program.display(), spec.args)?;
     writeln!(log, "cwd: {}", spec.cwd.display())?;
     writeln!(log, "---")?;
 
-    let log_out = log.try_clone()?;
-    let log_err = log.try_clone()?;
+    let log_out = log.clone();
+    let log_err = log.clone();
     let mut child = cmd.kill_on_drop(true).spawn().with_context(|| {
         format!("无法启动 {}（检查 CLI 是否已安装）", spec.program.display())
     })?;
@@ -397,13 +397,28 @@ fn quote_token(s: &str) -> String {
     }
 }
 
-async fn collect<R: AsyncRead + Unpin>(stream: R, prefix: &'static str, mut log: std::fs::File, buf: &mut String) {
+async fn collect<R: AsyncRead + Unpin>(stream: R, prefix: &'static str, mut log: crate::run_log::RunLog, buf: &mut String) {
     let mut reader = BufReader::new(stream).lines();
     while let Ok(Some(line)) = reader.next_line().await {
         let _ = writeln!(log, "{prefix}{line}");
         buf.push_str(&line);
         buf.push('\n');
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn bounded_log_does_not_truncate_agent_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("run.log");
+    let log = crate::run_log::RunLog::create(&path).unwrap();
+    let text = format!("{}\nfinal response\n", "任务".repeat(900_000));
+    let mut output = String::new();
+    collect(text.as_bytes(), "[out] ", log, &mut output).await;
+    assert_eq!(output, text);
+    let saved = std::fs::read_to_string(path).unwrap();
+    assert!(saved.len() <= 4 * 1024 * 1024);
+    assert!(saved.ends_with("[out] final response\n"));
 }
 
 #[cfg(all(test, windows))]

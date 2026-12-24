@@ -9,6 +9,7 @@ pub mod board;
 pub mod commands;
 pub mod config;
 mod history;
+mod run_log;
 mod storage;
 pub mod mention;
 mod native;

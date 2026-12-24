@@ -106,3 +106,57 @@ fn cleanup_rechecks_selection_and_preserves_workspace() -> Result<()> {
     assert_eq!(lookup(&db, "g", &t.id)?.id, t.id);
     Ok(())
 }
+
+#[test]
+fn inventory_protects_backups_and_requires_a_registered_marked_server_log() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let ws = Workspace::new(dir.path().join("workspace"));
+    ws.ensure_layout("goal")?;
+    let t = task(&ws, prepare(ws.root(), &ws.group_dir())?.finish()?);
+    let log = Path::new(t.log.as_ref().unwrap());
+    let sidecar = log.with_extension("server.log");
+    let backup = ws.group_dir().join("review-backups/auto-copy/document");
+    fs::create_dir_all(backup.parent().unwrap())?;
+    fs::write(&backup, b"protected")?;
+    let db = crate::storage::open(&dir.path().join("db"))?;
+    db.execute("INSERT INTO sessions VALUES('g','{}')", [])?;
+    db.execute(
+        "INSERT INTO tasks VALUES('g',?1,'r','succeeded',?2)",
+        params![t.id, serde_json::to_string(&t)?],
+    )?;
+    db.execute(
+        "INSERT INTO attempts VALUES('g',?1,1,'failed',NULL,?2)",
+        params![t.id, t.log],
+    )?;
+    fs::write(&sidecar, b"user file")?;
+    fs::write(
+        ws.runs_dir().join("other.server.log"),
+        crate::run_log::SERVER_HEADER,
+    )?;
+    let scan = || cleanup::inventory(&db, &ws, "g", None);
+    let first = scan()?;
+    assert_eq!(first["backup_bytes"], 9);
+    let entries = first["entries"].as_array().unwrap();
+    assert!(!entries.iter().any(|e| e["category"] == "server"));
+    assert!(
+        entries
+            .iter()
+            .any(|e| e["category"] == "log" && e["warning"] == true)
+    );
+    fs::write(&sidecar, crate::run_log::SERVER_HEADER)?;
+    let list = scan()?;
+    let key = list["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["category"] == "server")
+        .unwrap()["key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    cleanup::inventory(&db, &ws, "g", Some(vec![key]))?;
+    assert!(!sidecar.exists() && log.exists());
+    assert!(ws.runs_dir().join("other.server.log").exists());
+    assert_eq!(fs::read(&backup)?, b"protected");
+    Ok(())
+}

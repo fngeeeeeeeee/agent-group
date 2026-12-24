@@ -12,12 +12,14 @@ struct Entry {
 }
 
 // Reject reparse points and nested repositories rather than following them.
-fn measure(path: &Path, tree: bool, hasher: &mut Sha256) -> Result<u64> {
+fn measure(path: &Path, tree: bool, hasher: &mut Sha256) -> Result<(u64, i64)> {
     let mut pending = vec![path.to_owned()];
     let mut bytes = 0u64;
+    let mut latest = std::time::UNIX_EPOCH;
     while let Some(p) = pending.pop() {
         let m = p.symlink_metadata()?;
         ensure!(!linked(&m), "发现链接，已跳过");
+        latest = latest.max(m.modified()?);
         hasher.update(p.as_os_str().as_encoded_bytes());
         hasher.update(m.len().to_le_bytes());
         hasher.update(
@@ -49,7 +51,10 @@ fn measure(path: &Path, tree: bool, hasher: &mut Sha256) -> Result<u64> {
             pending.extend(children);
         }
     }
-    Ok(bytes)
+    Ok((
+        bytes,
+        chrono::DateTime::<chrono::Utc>::from(latest).timestamp_millis(),
+    ))
 }
 
 fn verify_tree(ws: &Workspace, path: &Path) -> Result<PathBuf> {
@@ -117,9 +122,9 @@ fn entry(
         verify_tree(ws, &path)?;
     }
     let mut stamp = Sha256::new();
-    let bytes = measure(&path, tree, &mut stamp)?;
-    let modified =
-        chrono::DateTime::<chrono::Utc>::from(path.metadata()?.modified()?).timestamp_millis();
+    let (bytes, modified) = measure(&path, tree, &mut stamp)?;
+    stamp.update(category.as_bytes());
+    stamp.update([u8::from(warning)]);
     let key = digest(&stamp.finalize());
     Ok(Entry {
         key,
@@ -132,10 +137,24 @@ fn entry(
     })
 }
 
+// Only claim sidecars created by this application. A matching name alone is insufficient.
+fn owned_server_log(ws: &Workspace, path: &Path) -> bool {
+    let marker = crate::run_log::SERVER_HEADER;
+    let mut header = vec![0; marker.len()];
+    validate_log(ws, path).is_ok()
+        && path.is_file()
+        && File::open(path)
+            .and_then(|mut f| f.read_exact(&mut header))
+            .is_ok()
+        && header == marker
+}
+
 fn remove(ws: &Workspace, item: &Entry) -> Result<()> {
     let path = &item.path;
     let mut stamp = Sha256::new();
     measure(path, item.category == "worktree", &mut stamp)?;
+    stamp.update(item.category.as_bytes());
+    stamp.update([u8::from(item.warning)]);
     ensure!(
         digest(&stamp.finalize()) == item.key,
         "内容已变化，请重新扫描"
@@ -170,8 +189,11 @@ fn remove(ws: &Workspace, item: &Entry) -> Result<()> {
     } else {
         safe_chain(ws.root(), path)?;
         match item.category {
-            "log" => {
+            "log" | "server" => {
                 validate_log(ws, path)?;
+                if item.category == "server" {
+                    ensure!(owned_server_log(ws, path), "服务日志标记已变化");
+                }
                 fs::remove_file(path)?;
             }
             "copy" | "cache" => {
@@ -236,7 +258,7 @@ pub(super) fn inventory(
         }
     };
     let mut logs = db.prepare(
-        "SELECT log_path, json_extract(t.data,'$.member') FROM attempts a
+        "SELECT log_path, json_extract(t.data,'$.member'), a.state FROM attempts a
          JOIN tasks t ON t.id=a.task_id AND t.group_id=a.group_id
          WHERE a.group_id=?1 AND log_path IS NOT NULL",
     )?;
@@ -244,11 +266,18 @@ pub(super) fn inventory(
         Ok((
             PathBuf::from(r.get::<_, String>(0)?),
             r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
         ))
     })? {
-        let (p, member) = row?;
-        if validate_log(ws, &p).is_ok() && p.is_file() {
-            record(p, "log", &member, false)
+        let (p, member, state) = row?;
+        if validate_log(ws, &p).is_ok() {
+            let server = p.with_extension("server.log");
+            if owned_server_log(ws, &server) {
+                record(server, "server", &member, state != "succeeded");
+            }
+            if p.is_file() {
+                record(p, "log", &member, state != "succeeded");
+            }
         }
     }
     let mut invalid = 0;
@@ -264,7 +293,16 @@ pub(super) fn inventory(
             && safe_chain(ws.root(), &folder).is_ok()
             && folder.is_dir()
         {
-            record(folder, "cache", &task.member, false);
+            record(
+                folder,
+                "cache",
+                &task.member,
+                task.state != ParallelState::Succeeded
+                    || task
+                        .delivery
+                        .as_ref()
+                        .is_none_or(|d| !d.reviewed || !d.conflicts.is_empty()),
+            );
         }
         let mut register = |path: &Path, is_git: bool| {
             if !path.exists() {
@@ -310,7 +348,17 @@ pub(super) fn inventory(
     }
     let mut entries: Vec<_> = candidates.into_values().collect();
     entries.sort_by_key(|e| std::cmp::Reverse(e.bytes));
-    Ok(json!({"entries":entries,"skipped":skipped+invalid}))
+    // Recovery copies are read-only here and never receive a deletion key.
+    let backup = ws.group_dir().join("review-backups");
+    let backup_bytes = safe_chain(ws.root(), &backup).ok().and_then(|_| {
+        if !backup.try_exists().ok()? {
+            return Some(0);
+        }
+        measure(&backup, false, &mut Sha256::new())
+            .ok()
+            .map(|(bytes, _)| bytes)
+    });
+    Ok(json!({"entries":entries,"skipped":skipped+invalid,"backup_bytes":backup_bytes}))
 }
 
 #[test]
@@ -345,5 +393,20 @@ fn cleanup_only_removes_registered_detached_worktree() -> Result<()> {
     remove(&ws, &item)?;
     assert!(!tree.exists());
     assert!(root.join(".git").is_dir());
+    Ok(())
+}
+
+#[test]
+fn latest_child_edit_and_changed_warning_invalidate_bulk_cleanup() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let ws = Workspace::new(tmp.path());
+    let folder = tmp.path().join("cache");
+    fs::create_dir(&folder)?;
+    let file = File::create(folder.join("original"))?;
+    let changed = std::time::SystemTime::now() + std::time::Duration::from_secs(600);
+    file.set_modified(changed)?;
+    let row = entry(&ws, folder.clone(), "cache", "A", false)?;
+    assert!(row.modified > chrono::Utc::now().timestamp_millis());
+    assert_ne!(row.key, entry(&ws, folder, "cache", "A", true)?.key);
     Ok(())
 }
