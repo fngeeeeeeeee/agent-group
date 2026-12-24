@@ -158,6 +158,7 @@ export default function App() {
             limits={g.limits}
             controls={a && (
               <SessionBar
+                  pendingDispatch={a.pendingDispatch}
                   session={a.session}
                   turn={a.turn}
                   missing={g.missing}

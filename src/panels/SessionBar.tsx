@@ -11,6 +11,7 @@ type Props = {
   onResume: () => void;
   onStop: () => void;
   onRetry?: () => void;
+  pendingDispatch?: boolean;
 };
 
 export const LABEL: Record<SessionState, string> = {
@@ -47,6 +48,7 @@ export default function SessionBar({
   onResume,
   onStop,
   onRetry,
+  pendingDispatch,
 }: Props) {
   const active = session === "running" || session === "paused";
 
@@ -62,7 +64,9 @@ export default function SessionBar({
       )}
       <div style={{ marginLeft: "auto", display: "flex", gap: "var(--spacing-2)" }}>
         {(session === "error" || session === "waiting_decision") && onRetry && (
-          <button className="btn" title="从失败的 CLI 调用继续" onClick={onRetry}>重试</button>
+          <button className="btn" title={pendingDispatch ? "继续尚未派发的调用" : "从上次调用继续"} onClick={onRetry}>
+            {pendingDispatch ? "继续派发" : "重试"}
+          </button>
         )}
         {session === "waiting_decision" && (
           <button className="btn danger" onClick={onStop}>结束群聊</button>

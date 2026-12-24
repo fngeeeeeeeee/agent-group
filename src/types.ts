@@ -170,6 +170,7 @@ export type Group = {
   messages: ChatMessage[];
   session: SessionState;
   canRetry: boolean;
+  pendingDispatch?: boolean;
   parallelTasks?: ParallelTask[];
   archivedBatch?: boolean;
   native?: NativeSession | null;
@@ -200,6 +201,7 @@ export type GroupHistory = {
   archived_batch: boolean;
   state: SessionState;
   can_retry: boolean;
+  pending_dispatch?: boolean;
   pending_native?: NativeSession | null;
   messages: (Pick<ChatMessage, "kind" | "ts" | "from" | "text" | "instance_id"> & {
     agent_id: AgentKind | null;

@@ -105,6 +105,7 @@ async function restoreGroup(gc: GroupConfig): Promise<Group> {
       messages,
       session: history.state,
       canRetry: history.can_retry,
+      pendingDispatch: history.pending_dispatch,
       parallelTasks: history.parallel_tasks,
       archivedBatch: history.archived_batch,
       native: history.pending_native,
@@ -234,7 +235,7 @@ export function useGroups() {
         const em = emitFor(e.group_id);
         switch (e.kind) {
           case "state":
-            patch(e.group_id, () => ({ session: e.state, canRetry: e.can_retry }));
+            patch(e.group_id, () => ({ session: e.state, canRetry: e.can_retry, pendingDispatch: false }));
             break;
           case "parallel":
             patch(e.group_id, () => ({ parallelTasks: e.tasks, archivedBatch: false }));
@@ -616,7 +617,7 @@ export function useGroups() {
       try {
         await api.retryChat(chatOptions(group, limits, bypass, nativeClients));
       } catch (e) {
-        say(gid, `无法重试：${String(e)}`, true);
+        say(gid, `${group.pendingDispatch ? "无法继续派发" : "无法重试"}：${String(e)}`, true);
         patch(gid, () => ({ session: group.session, canRetry: true }));
       }
     },
@@ -670,7 +671,7 @@ export function useGroups() {
           void api.stopChat(gid).catch((error) => say(gid, String(error), true));
           return;
         }
-        void api.endNativeFailure(gid).then(() => patch(gid, () => ({ session: "stopped", canRetry: false, archivedBatch: false })))
+        void api.endNativeFailure(gid).then(() => patch(gid, () => ({ session: "stopped", canRetry: false, pendingDispatch: false, archivedBatch: false })))
           .catch((error) => say(gid, String(error), true));
         return;
       }

@@ -5,6 +5,7 @@ use std::io;
 #[cfg(test)]
 mod sqlite_tests;
 mod store;
+mod recovery;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -105,6 +106,7 @@ pub struct HistoryView {
     can_retry: bool,
     parallel_tasks: Vec<ParallelTask>,
     archived_batch: bool,
+    pending_dispatch: bool,
     pending_native: Option<crate::native::View>,
 }
 
@@ -177,6 +179,20 @@ fn load_at(dir: &Path, group_id: &str, workspace: &str) -> Result<HistoryView> {
             history
         }
     };
+    if matches!(history.state, SessionState::Running | SessionState::Paused) {
+        // Re-read under the writer lock. A live window may have advanced since our first read.
+        match Recorder::open(dir, group_id) {
+            Ok(mut recorder) => {
+                if recorder.history.recover_interruption() {
+                    recorder.save()?;
+                }
+                history = recorder.history;
+            }
+            Err(e) if matches!(e.downcast_ref::<fs::TryLockError>(), Some(fs::TryLockError::WouldBlock)) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    let pending_dispatch = history.retry.as_deref().is_some_and(RetryCheckpoint::pending_dispatch);
     let archived_batch = history.has_batch();
     history.mark_uncertain();
     let interrupted_retry = history.has_interrupted_retry();
@@ -193,6 +209,14 @@ fn load_at(dir: &Path, group_id: &str, workspace: &str) -> Result<HistoryView> {
         history.messages.push(Message{kind:MessageKind::System,ts:Local::now().timestamp_millis(),
             from:"系统".into(),agent_id:None,instance_id:None,role:None,meta:None,error:true,
             text:"上次并行任务尚未汇总。已完成的结果已保留，请在运行记录中核对未完成项，再手动继续或结束。".into()});
+    } else if pending_dispatch {
+        let target = history.retry.as_deref().and_then(RetryCheckpoint::member)
+            .map(|m| m.name.as_str()).unwrap_or("下一位成员");
+        history.messages.push(Message {
+            kind: MessageKind::System, ts: Local::now().timestamp_millis(),
+            from:"系统".into(), agent_id:None, instance_id:None, role:None, meta:None, error:false,
+            text: format!("任务在派发前中断。「{target}」尚未收到这次调用。点击「继续派发」从这里继续，已保存的回复不会重跑。"),
+        });
     } else if interrupted_retry {
         history.messages.push(Message {
             kind: MessageKind::System,
@@ -225,6 +249,7 @@ fn load_at(dir: &Path, group_id: &str, workspace: &str) -> Result<HistoryView> {
         pending_native,
         parallel_tasks: history.tasks,
         archived_batch,
+        pending_dispatch,
     })
 }
 
@@ -243,16 +268,20 @@ impl History {
         for t in &mut self.tasks {
             if matches!(t.state, ParallelState::Running | ParallelState::Queued) {
                 t.state = ParallelState::Unconfirmed;
-                t.detail = Some(format!(
-                    "上次执行状态不明。请先检查工作目录和日志，再决定是否执行。{}",
-                    t.log.as_deref().unwrap_or("")
-                ));
+                t.detail = Some(if t.attempt == 0 {
+                    "尚未派发，请手动选择是否执行。".into()
+                } else {
+                    "上次执行状态不明。请先检查工作目录和日志，再决定是否执行。".into()
+                });
             }
         }
     }
 
     fn has_interrupted_retry(&self) -> bool {
-        matches!(self.state, SessionState::Running | SessionState::Paused)
+        (matches!(self.state, SessionState::Running | SessionState::Paused)
+            || (self.state == SessionState::WaitingDecision
+                && (self.serial.as_ref().is_some_and(|t| t.state == ParallelState::Unconfirmed)
+                    || self.retry.as_deref().is_some_and(RetryCheckpoint::pending_dispatch))))
             && self.retry.is_some()
             && self.native_continuation.is_none()
     }
@@ -281,6 +310,7 @@ impl Recorder {
         let history = &mut recorder.history;
         anyhow::ensure!(
             !history.has_batch()
+                && history.state != SessionState::WaitingDecision
                 && !history.has_interrupted_retry()
                 && history.native_continuation.is_none(),
             "此群有未处理的存档，请先核对、交还或结束任务"

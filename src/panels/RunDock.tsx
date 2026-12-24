@@ -139,7 +139,7 @@ export default function RunDock({ onTasks, usage, limits, running, controls, mes
                 </div>
               )}
               {(task.state === "cancelled" || task.state === "failed" || task.state === "unconfirmed") && canRetryParallel && (
-                <Button label={task.state === "unconfirmed" ? "已核对，重新执行" : `重试 ${task.member}`} variant="secondary" size="sm" onClick={() => onRetryParallel(task.id)} />
+                <Button label={task.state === "unconfirmed" ? (task.attempt ? "已核对，重新执行" : "派发此任务") : `重试 ${task.member}`} variant="secondary" size="sm" onClick={() => onRetryParallel(task.id)} />
               )}
             </div>
           ))}

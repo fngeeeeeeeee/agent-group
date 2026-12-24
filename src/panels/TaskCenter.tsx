@@ -14,6 +14,7 @@ type Props = {
 
 function failureHint(task: ParallelTask) {
   const diagnosis = task.detail?.split("【诊断】")[1]?.split("\n")[0];
+  if (task.state === "unconfirmed" && !task.attempt) return "尚未派发，可手动执行。";
   if (task.state === "unconfirmed") return (diagnosis ?? "") + "请先核对原会话，避免重复执行。";
   if (diagnosis) return diagnosis;
   if (task.state !== "failed") return null;
@@ -153,7 +154,7 @@ export default function TaskCenter({group,initialId,onClose,retry,stopGroup,retr
             onClick={()=>{select(t.id);setView(null);setError("");}}>
             <strong>{t.member}</strong> <span data-state={t.state}>{TASK_STATE[t.state]}</span>
             <div>{t.task}</div>
-            <small>第 {t.attempt || 1} 次 · {duration(t,now)}
+            <small>{t.attempt ? "第 " + t.attempt + " 次" : "尚未派发"} · {duration(t,now)}
               {t.delivery?.conflicts.length && !t.delivery.reviewed ? " · 有冲突" : ""}
             </small>
           </button>)}
@@ -173,7 +174,7 @@ export default function TaskCenter({group,initialId,onClose,retry,stopGroup,retr
               {parallel && active && task.state==="running" &&
                 <button className="tc-danger" onClick={()=>stop(task)}>仅停止此任务</button>}
               {parallel && retryable && pending && !review &&
-                <button onClick={()=>retry(task.id)}>{task.state==="unconfirmed"?"已核对，重新执行":"仅重试此任务"}</button>}
+                <button onClick={()=>retry(task.id)}>{task.state==="unconfirmed"?(task.attempt ? "已核对，重新执行" : "派发此任务"):"仅重试此任务"}</button>}
               {IS_TAURI && !!task.attempt && <>
                 <button aria-pressed={view==="report"} onClick={()=>setView(view==="report" ? null : "report")}>
                   {view==="report" ? "返回详情" : "诊断报告"}
@@ -209,7 +210,7 @@ export default function TaskCenter({group,initialId,onClose,retry,stopGroup,retr
             {review ? <>请先核对各成员的冲突文件。未选择的文件保留主目录现状。
               <button onClick={()=>retry("review:"+review.id)}>按主目录现状汇总</button></>
             : resume ? <button onClick={()=>retry("")}>继续 Leader 汇总</button>
-            : group.canRetry ? <button onClick={retryGroup}>重试本群失败的调用</button>
+            : group.canRetry ? <button onClick={retryGroup}>{group.pendingDispatch ? "继续派发" : "重试本群上次调用"}</button>
             : <button onClick={stopGroup}>停止整个群任务</button>}
           </footer>}
       </div>}

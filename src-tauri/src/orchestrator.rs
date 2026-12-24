@@ -20,6 +20,7 @@ use crate::prompt;
 use crate::workspace::Workspace;
 
 mod parallel;
+pub(crate) mod recovery;
 mod delivery;
 pub(crate) use delivery::management;
 pub use parallel::{ParallelTask,ParallelState};
@@ -64,6 +65,8 @@ pub struct RetryCheckpoint {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct RetryCall {
+    #[serde(default)]
+    pending_dispatch: bool,
     #[serde(default)]
     instance_id: String,
     agent: AgentKind,
@@ -359,6 +362,7 @@ pub fn resume_batch(
     let mut checkpoint = RetryCheckpoint {
         job,
         call: RetryCall {
+            pending_dispatch: false,
             instance_id: leader_id,
             agent: leader,
             sender: "并行任务结果".into(),
@@ -604,7 +608,9 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
                 let name = member.name.clone();
                 recovered_reply = call.completed_reply;
                 recovered_claude = call.claude_resume;
-                if recovered_reply.is_some() {
+                if call.pending_dispatch {
+                    say(&sink, &gid, format!("继续派发给「{name}」。"), false);
+                } else if recovered_reply.is_some() {
                     say(&sink, &gid, format!("接收「{name}」上次原生会话的答复。"), false);
                 } else if recovered_claude.is_some() {
                     say(&sink, &gid, "正在连接上次的 Claude 后台会话。", false);
@@ -698,6 +704,7 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
         let fail = |text: String, calls, native_stopped| {
             say(&sink, &gid, agent::diagnosis::describe(&text), true);
             set_retryable_failure(&sink, &job, RetryCall {
+                pending_dispatch: false,
                 instance_id: spec.instance_id.clone(),
                 agent: kind,
                 sender: sender.clone(),
@@ -727,6 +734,7 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
                         Box::new(RetryCheckpoint {
                             job: job.clone(),
                             call: RetryCall {
+                                pending_dispatch: false,
                                 instance_id: spec.instance_id.clone(),
                                 agent: kind,
                                 sender: sender.clone(),
@@ -791,6 +799,7 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
             let continuation = (reply.is_some() || claude_resume.is_some()).then(|| Box::new(RetryCheckpoint {
                 job: job.clone(),
                 call: RetryCall {
+                    pending_dispatch: false,
                     instance_id: spec.instance_id.clone(),
                     agent: kind, sender: sender.clone(), message: message.clone(), rounds,
                     calls: call_number, elapsed: elapsed(), completed_reply: reply, claude_resume,
@@ -946,12 +955,14 @@ async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Option<RetryCall
             continue;
         }
 
-        let routed = match mention::extract_target(&answer).map(|name|resolve_name(&job,&name)){
-            Some(Err(note))=>{say(&sink,&gid,note,true);set_state(&sink,&gid,SessionState::Stopped);return;}
-            Some(Ok(name))=>format!("@{name}"),
-            None=>answer.clone(),
+        let routing = match recovery::route_reply(&job, &current, &answer, &members) {
+            Ok(routing) => routing,
+            Err(note) => {
+                say(&sink, &gid, note, true);
+                set_state(&sink, &gid, SessionState::Stopped);
+                return;
+            }
         };
-        let routing = mention::route(&current, &routed, &members);
         if let Some(note) = routing.note {
             say(&sink, &gid, note, false);
         }
@@ -1662,6 +1673,7 @@ mod tests {
         job.native_clients = true;
         job.max_calls = 1;
         let result = RetryCall {
+            pending_dispatch: false,
             instance_id: String::new(),
             agent: AgentKind::Codex,
             sender: "你".into(),

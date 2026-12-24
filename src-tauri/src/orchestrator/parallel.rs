@@ -50,7 +50,7 @@ struct Assignment {
 
 pub(super) struct Work<'a> {
     member: &'a MemberSpec,
-    task: ParallelTask,
+    pub(super) task: ParallelTask,
 }
 
 #[derive(Default)]

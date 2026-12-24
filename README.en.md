@@ -159,6 +159,8 @@ flowchart LR
 always launched through `cmd.exe /D /S /C` with `raw_arg`. **Long prompts go through stdin
 and are never interpolated into the command line**, avoiding escaping issues and length limits.
 
+**Recovery after an unexpected exit.** Reopening a group never launches a model request. If the initial task or the preceding reply was saved before dispatch, check the recipient and click “继续派发”. For saved parallel plans, start individual assignments with “派发此任务” in the task center. Check the original session, files and logs before retrying a call with an unknown outcome. A saved Leader `@done` restores the completed state. If the saved data is incomplete or the recipient is ambiguous, review the conversation manually.
+
 **Parallel batches**: each attempt gets its own directory (a detached `git worktree` for Git
 projects, a copy for other folders). When everyone finishes, the orchestrator compares SHA-256
 and Git state to decide what can merge automatically. On a path conflict, a deletion, or an
@@ -409,7 +411,7 @@ cargo check
 cargo test                                     # Rust tests
 ```
 
-The frontend build, 128 Rust tests and 29 Node tests passed locally on 2026-12-24.
+The frontend build, 135 Rust tests and 29 Node tests passed locally on 2026-12-24.
 Three environment-dependent Rust tests are skipped by default. Live accounts and desktop takeover require separate verification.
 
 ### Windows builds
