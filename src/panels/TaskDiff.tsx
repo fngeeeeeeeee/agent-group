@@ -127,11 +127,13 @@ function FileReview({ gid, task, index, review, refresh }: {
 export default function TaskDiff({gid, task, review, refresh}: {
   gid:string; task:ParallelTask; review:boolean; refresh:()=>void;
 }) {
-  const [index, select] = useState(0);
   const d = task.delivery!;
+  const [index, select] = useState(() => review
+    ? Math.max(0, d.changes.findIndex(f => !d.applied.includes(f.path))) : 0);
   return <section>
     <strong>文件变更 · {d.changes.length}</strong>
     <p>{d.directory}</p>
+    {d.backup_dir && <p>自动合入前的原件备份（按原目录结构保存） · {d.backup_dir}</p>}
     <select aria-label="选择变更文件" value={index} onChange={e=>select(Number(e.target.value))}>
       {d.changes.map((f,i) => <option key={i} value={i}>
         {d.applied.includes(f.path) ? "已合入" : d.reviewed ? "已核对" : d.conflicts.length ? "未合入" : "待处理"}

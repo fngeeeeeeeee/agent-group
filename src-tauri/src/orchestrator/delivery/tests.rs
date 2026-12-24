@@ -135,3 +135,143 @@ fn detached_tree_preserves_branch_index_and_dirty_files() {
         assert_eq!(fs::read_to_string(root.join(path)).unwrap(), "changed");
     }
 }
+
+#[test]
+fn three_writers_block_aliases_and_back_up_only_unique_replacements() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let group = root.join(".group/group-test");
+    put(root, "nested/original", "base");
+    let mut items = vec![];
+    for i in 1..=3 {
+        let p = prepare(root, &group)?;
+        let dir = &p.delivery.directory;
+        put(
+            dir,
+            if i == 2 { "SHARED" } else { "shared" },
+            &i.to_string(),
+        );
+        if i == 1 {
+            put(dir, "shape", "file");
+            put(dir, "nested/original", "changed");
+            put(dir, "unique", "new");
+        } else {
+            put(dir, &format!("shape/{i}"), "child");
+        }
+        items.push((format!("DeepSeek {i}"), p.finish()?));
+    }
+    let result = merge_named(root, &group, items.clone())?;
+    for d in &result {
+        assert!(!d.reviewed);
+        assert_eq!(d.conflicts.len(), 2);
+        assert!(
+            d.conflicts
+                .iter()
+                .any(|c| c.contains("同一路径（DeepSeek 1、DeepSeek 2、DeepSeek 3）"))
+        );
+        assert!(d.conflicts.iter().any(|c| c.contains("文件与目录路径重叠")));
+    }
+    assert!(
+        !root.join("shape").exists()
+            && !root.join("shared").exists()
+            && !root.join("SHARED").exists()
+    );
+    let backup = result[0].backup_dir.as_ref().unwrap();
+    assert_eq!(fs::read(backup.join("nested/original"))?, b"base");
+    assert!(!backup.join("unique").exists());
+    assert_eq!(fs::read(root.join("nested/original"))?, b"changed");
+    assert!(result[1].backup_dir.is_none());
+    // Publication completed but the delivery record was lost.
+    assert_eq!(
+        merge_named(root, &group, items.clone())?[0]
+            .backup_dir
+            .as_ref(),
+        Some(backup)
+    );
+    // Replay after a crash between backup and publication.
+    put(root, "nested/original", "base");
+    assert_eq!(
+        merge_named(root, &group, items)?[0].backup_dir.as_ref(),
+        Some(backup)
+    );
+    assert_eq!(fs::read(backup.join("nested/original"))?, b"base");
+    Ok(())
+}
+
+#[test]
+fn failed_backup_blocks_replacement_but_not_independent_additions() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let group = root.join(".group");
+    put(root, "original", "base");
+    let p = prepare(root, &group)?;
+    put(&p.delivery.directory, "original", "changed");
+    put(&p.delivery.directory, "new", "added");
+    put(&group, "review-backups", "occupied");
+    let d = merge(root, vec![p.finish()?])?.pop().unwrap();
+    assert!(!d.reviewed && d.conflicts[0].contains("原件备份失败"));
+    assert_eq!(fs::read(root.join("original"))?, b"base");
+    assert_eq!(fs::read(root.join("new"))?, b"added");
+    Ok(())
+}
+
+#[test]
+fn simultaneous_groups_cannot_overwrite_each_others_result() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    put(root, "shared", "base");
+    let gate = std::sync::Barrier::new(2);
+    let mut inputs = vec![];
+    for name in ["alpha", "beta"] {
+        let group = root.join(".group").join(name);
+        let p = prepare(root, &group)?;
+        put(&p.delivery.directory, "shared", name);
+        inputs.push((name, group, p.finish()?));
+    }
+    let results = std::thread::scope(|scope| {
+        let mut handles = vec![];
+        for (name, group, d) in inputs {
+            let start = &gate;
+            handles.push(scope.spawn(move || {
+                start.wait();
+                let mut result = merge_named(root, &group, vec![(name.into(), d)]).unwrap();
+                (name, result.pop().unwrap())
+            }));
+        }
+        handles
+            .into_iter()
+            .map(|h| h.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    let winner = fs::read_to_string(root.join("shared"))?;
+    assert!(matches!(winner.as_str(), "alpha" | "beta"));
+    for (name, d) in results {
+        if name == winner {
+            assert!(d.reviewed);
+            assert_eq!(fs::read(d.backup_dir.unwrap().join("shared"))?, b"base");
+        } else {
+            assert!(!d.reviewed && d.conflicts[0].contains("主目录已有不同内容"));
+            assert!(d.applied.is_empty());
+            assert_eq!(fs::read_to_string(d.directory.join("shared"))?, name);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn existing_backup_must_match_before_any_overwrite() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let group = root.join(".group");
+    put(root, "original", "base");
+    let p = prepare(root, &group)?;
+    put(&p.delivery.directory, "original", "changed");
+    let d = p.finish()?;
+    let folder = backup_folder(&group, &d)?;
+    put(&folder, "original", "different");
+    let result = merge(root, vec![d])?.pop().unwrap();
+    assert!(!result.reviewed && result.conflicts[0].contains("备份与原件不一致"));
+    assert_eq!(fs::read(root.join("original"))?, b"base");
+    assert_eq!(fs::read(folder.join("original"))?, b"different");
+    Ok(())
+}

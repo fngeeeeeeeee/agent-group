@@ -31,6 +31,8 @@ pub(crate) struct Delivery {
     git: bool,
     pub changes: Vec<Change>,
     pub applied: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backup_dir: Option<PathBuf>,
     pub conflicts: Vec<String>,
     pub reviewed: bool,
 }
@@ -197,6 +199,7 @@ pub(super) fn prepare(root: &Path, group_dir: &Path) -> Result<Prepared> {
             git: git_root.is_some(),
             changes: vec![],
             applied: vec![],
+            backup_dir: None,
             conflicts: vec![],
             reviewed: false,
         },
@@ -269,7 +272,53 @@ fn check(root: &Path, rel: &Path) -> Result<PathBuf> {
     Ok(p)
 }
 
-fn apply_checked(root: &Path, d: &Delivery, c: &Change, automatic: bool) -> Result<()> {
+// Ordinary folders have no Git history. Keep a verified copy before replacement.
+// Replaying a saved attempt may reuse a backup only if it still matches the input.
+fn backup_folder(group: &Path, d: &Delivery) -> Result<PathBuf> {
+    let id = d
+        .directory
+        .file_name()
+        .and_then(|s| s.to_str())
+        .context("交付编号无效")?;
+    ensure!(
+        Uuid::parse_str(id).is_ok() && d.directory == group.join("deliveries").join(id),
+        "交付目录不属于当前群"
+    );
+    Ok(group.join("review-backups").join(format!("auto-{id}")))
+}
+
+fn backup_original(
+    root: &Path,
+    group: &Path,
+    d: &Delivery,
+    path: &Path,
+    old: &str,
+) -> Result<PathBuf> {
+    let folder = backup_folder(group, d)?;
+    let target = folder.join(path);
+    management::safe_chain(root, &target)?;
+    fs::create_dir_all(target.parent().context("备份路径无效")?)?;
+    management::safe_chain(root, &target)?;
+    if !target.try_exists()? {
+        let mut backup = tempfile::NamedTempFile::new_in(&folder)?;
+        io::copy(&mut File::open(check(root, path)?)?, backup.as_file_mut())?;
+        backup.as_file().sync_all()?;
+        ensure!(hash(backup.path())? == old, "备份期间主文件发生变化");
+        backup.persist_noclobber(&target)?;
+    }
+    ensure!(
+        target.is_file() && hash(&target)? == old,
+        "备份与原件不一致"
+    );
+    Ok(folder)
+}
+
+fn apply_checked(
+    root: &Path,
+    d: &Delivery,
+    c: &Change,
+    auto_group: Option<&Path>,
+) -> Result<Option<PathBuf>> {
     let expected = c.after.as_ref().context("删除需人工确认")?;
     let source = check(&d.directory, &c.path)?;
     let dest = check(root, &c.path)?;
@@ -279,10 +328,21 @@ fn apply_checked(root: &Path, d: &Delivery, c: &Change, automatic: bool) -> Resu
         None
     };
     if current.as_ref() == Some(expected) {
-        return Ok(());
+        // A crash can leave the file published before its delivery was recorded.
+        if !d.git
+            && let (Some(group), Some(old)) = (auto_group, &c.before)
+        {
+            let folder = backup_folder(group, d)?;
+            let original = folder.join(&c.path);
+            management::safe_chain(root, &original)?;
+            if original.is_file() && hash(&original)? == *old {
+                return Ok(Some(folder));
+            }
+        }
+        return Ok(None);
     }
     ensure!(current == c.before, "主目录已有不同内容");
-    if d.git && automatic {
+    if d.git && auto_group.is_some() {
         let status = git(root)
             .args([
                 "--literal-pathspecs",
@@ -304,6 +364,13 @@ fn apply_checked(root: &Path, d: &Delivery, c: &Change, automatic: bool) -> Resu
     io::copy(&mut File::open(&source)?, staged.as_file_mut())?;
     staged.as_file().sync_all()?;
     ensure!(hash(staged.path())? == *expected, "成员文件已发生变化");
+    let backup = match (auto_group, &current) {
+        (Some(group), Some(old)) if !d.git => Some(
+            backup_original(root, group, d, &c.path, old)
+                .map_err(|e| anyhow::anyhow!("原件备份失败，未覆盖：{e}"))?,
+        ),
+        _ => None,
+    };
     check(root, &c.path)?;
     if let Some(old) = current {
         ensure!(hash(&dest)? == old, "合入期间主文件发生变化");
@@ -312,25 +379,45 @@ fn apply_checked(root: &Path, d: &Delivery, c: &Change, automatic: bool) -> Resu
     } else {
         staged.persist_noclobber(dest)?;
     }
-    Ok(())
+    Ok(backup)
 }
 
-pub(super) fn merge(root: &Path, mut deliveries: Vec<Delivery>) -> Result<Vec<Delivery>> {
+#[cfg(test)]
+fn merge(root: &Path, deliveries: Vec<Delivery>) -> Result<Vec<Delivery>> {
+    let items = deliveries
+        .into_iter()
+        .enumerate()
+        .map(|(i, d)| (format!("成员{}", i + 1), d))
+        .collect();
+    merge_named(root, &root.join(".group"), items)
+}
+
+pub(super) fn merge_named(
+    root: &Path,
+    group: &Path,
+    items: Vec<(String, Delivery)>,
+) -> Result<Vec<Delivery>> {
+    let (names, mut deliveries): (Vec<_>, Vec<_>) = items.into_iter().unzip();
+    management::safe_chain(root, &root.join(".group/merge.lock"))?;
     let lock = File::options()
         .create(true)
         .truncate(false)
         .write(true)
         .open(root.join(".group/merge.lock"))?;
     lock.lock()?;
-    // Count paths and their parents once, including case aliases on Windows.
-    let mut paths = BTreeMap::<PathBuf, usize>::new();
-    let mut parents = BTreeSet::new();
-    for c in deliveries.iter().flat_map(|d| &d.changes) {
-        let key = PathBuf::from(c.path.to_string_lossy().to_lowercase());
-        parents.extend(key.ancestors().skip(1).map(Path::to_owned));
-        *paths.entry(key).or_default() += 1;
+    // Track owners of both leaves and directories so a vs a/b blocks both writers.
+    let mut paths = BTreeMap::<PathBuf, Vec<usize>>::new();
+    let mut parents = BTreeMap::<PathBuf, BTreeSet<usize>>::new();
+    for (i, d) in deliveries.iter().enumerate() {
+        for c in &d.changes {
+            let key = PathBuf::from(c.path.to_string_lossy().to_lowercase());
+            for parent in key.ancestors().skip(1) {
+                parents.entry(parent.to_owned()).or_default().insert(i);
+            }
+            paths.entry(key).or_default().push(i);
+        }
     }
-    for d in &mut deliveries {
+    for (i, d) in deliveries.iter_mut().enumerate() {
         if d.reviewed {
             continue;
         }
@@ -339,16 +426,45 @@ pub(super) fn merge(root: &Path, mut deliveries: Vec<Delivery>) -> Result<Vec<De
         for change in &d.changes {
             let path = &change.path;
             let key = PathBuf::from(path.to_string_lossy().to_lowercase());
-            if paths[&key] > 1
-                || parents.contains(&key)
-                || key.ancestors().skip(1).any(|p| paths.contains_key(p))
-            {
-                d.conflicts
-                    .push(format!("{} · 多项任务修改同一路径", path.display()));
-            } else if let Err(e) = apply_checked(root, d, change, true) {
-                d.conflicts.push(format!("{} · {e}", path.display()));
-            } else {
-                d.applied.push(path.display().to_string());
+            let owners = &paths[&key];
+            let mut peers = BTreeSet::new();
+            if owners.len() > 1 {
+                peers.extend(owners.iter().copied());
+            }
+            if let Some(children) = parents.get(&key) {
+                peers.extend(children);
+            }
+            for parent in key.ancestors().skip(1) {
+                if let Some(files) = paths.get(parent) {
+                    peers.extend(files);
+                }
+            }
+            if !peers.is_empty() {
+                let reason = if owners.len() > 1 {
+                    "同一路径"
+                } else {
+                    "文件与目录路径重叠"
+                };
+                peers.insert(i);
+                let members = peers
+                    .into_iter()
+                    .map(|idx| names[idx].as_str())
+                    .collect::<Vec<_>>();
+                d.conflicts.push(format!(
+                    "{} · {reason}（{}）",
+                    path.display(),
+                    members.join("、")
+                ));
+                continue;
+            }
+            match apply_checked(root, d, change, Some(group)) {
+                Ok(backup) => {
+                    if backup.is_some() {
+                        d.backup_dir = backup;
+                    }
+                    d.applied.push(path.display().to_string());
+                }
+                Err(e) => d.conflicts.push(format!("{} · {e}", path.display())),
             }
         }
         d.reviewed = d.conflicts.is_empty();

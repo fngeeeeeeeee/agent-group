@@ -126,6 +126,7 @@ export default function RunDock({ onTasks, usage, limits, running, controls, mes
                 <div className="ag-delivery">
                   {!!task.delivery.changes?.length && <button className="chip" onClick={() => onTasks(task.id)}>查看差异</button>}
                   <div>{task.delivery.git ? "Git 工作树" : "独立目录"} · {task.delivery.directory}</div>
+                  {task.delivery.backup_dir && <div>原件备份 · {task.delivery.backup_dir}</div>}
                   {task.delivery.applied.length > 0 && (
                     <details><summary>已合入 {task.delivery.applied.length} 个文件</summary>{task.delivery.applied.join("\n")}</details>
                   )}

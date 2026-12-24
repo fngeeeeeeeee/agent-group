@@ -162,7 +162,9 @@ and are never interpolated into the command line**, avoiding escaping issues and
 **Parallel batches**: each attempt gets its own directory (a detached `git worktree` for Git
 projects, a copy for other folders). When everyone finishes, the orchestrator compares SHA-256
 and Git state to decide what can merge automatically. On a path conflict, a deletion, or an
-existing uncommitted change in the main directory it **pauses the summary**. Compare files in “任务中心”. Keep the main copy by default, merge manually or confirm a member version. Each confirmed change takes effect immediately, including deletions. Existing files are backed up under the group’s `review-backups/` directory. Click “按主目录现状汇总” after reviewing the batch.
+existing uncommitted change in the main directory it **pauses the summary**. Compare files in “任务中心”. Keep the main copy by default, merge manually or confirm a member version. Each confirmed change takes effect immediately, including deletions. Existing files are backed up under the group’s `review-backups/` directory. Conflict messages identify the members involved. Click “按主目录现状汇总” after reviewing the batch and confirm before the Leader summarizes.
+
+Before automatically replacing an existing file in a non-Git folder, the app preserves the original under the group’s `review-backups/auto-<attempt-id>/` using the original relative path. A failed or mismatched backup blocks that replacement for manual review. The task center and run history show the backup directory. Disk cleanup keeps these copies, which can accumulate over time. Git worktrees retain their existing version and workspace checks.
 
 ---
 
@@ -407,7 +409,7 @@ cargo check
 cargo test                                     # Rust tests
 ```
 
-The frontend build, 124 Rust tests and 27 Node tests passed locally on 2026-12-23.
+The frontend build, 128 Rust tests and 29 Node tests passed locally on 2026-12-24.
 Three environment-dependent Rust tests are skipped by default. Live accounts and desktop takeover require separate verification.
 
 ### Windows builds

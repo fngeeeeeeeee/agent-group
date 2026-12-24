@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import * as api from "./api";
+import { confirm } from "@tauri-apps/plugin-dialog";
+import { reviewPrompt } from "./review";
 import { runDemo } from "./demo";
 import type { DemoCtl, DemoEmit } from "./demo";
 import { MOCK_CLIS, MOCK_GROUPS } from "./mock";
@@ -683,9 +685,25 @@ export function useGroups() {
     [patch, say],
   );
 
-  const retryParallel = useCallback((gid: string, taskId: string) => {
+  const retryParallel = useCallback(async (gid: string, taskId: string) => {
     const group = groupsRef.current.find((g) => g.id === gid);
     if (!group || group.session !== "waiting_decision") return;
+    if (taskId.startsWith("review:")) {
+      const message = reviewPrompt(group.parallelTasks ?? [], taskId);
+      if (!message) return;
+      try {
+        const accepted = api.IS_TAURI
+          ? await confirm(message, { title: "确认结束冲突处理", kind: "warning",
+              okLabel: "按现状汇总", cancelLabel: "返回核对" })
+          : window.confirm(message);
+        const latest = groupsRef.current.find(g => g.id === gid);
+        if (!accepted || latest?.session !== "waiting_decision" ||
+            reviewPrompt(latest.parallelTasks ?? [], taskId) !== message) return;
+      } catch (error) {
+        say(gid, String(error), true);
+        return;
+      }
+    }
     const request = group.archivedBatch
       ? api.resumeBatch(chatOptions(group, limits, bypass, nativeClients), taskId)
       : api.retryParallelTask(gid, taskId);

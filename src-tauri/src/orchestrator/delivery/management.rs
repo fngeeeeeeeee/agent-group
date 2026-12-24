@@ -218,7 +218,7 @@ fn review_key(db: &Connection, gid: &str, id: &str) -> Result<String> {
     key.context("没有待核对的冲突")
 }
 
-fn safe_chain(root: &Path, path: &Path) -> Result<()> {
+pub(super) fn safe_chain(root: &Path, path: &Path) -> Result<()> {
     ensure!(
         root.is_absolute() && !linked(&root.symlink_metadata()?),
         "根目录不可用或为链接"
@@ -437,7 +437,7 @@ fn adopt(ws: &Workspace, t: &ParallelTask, index: usize, revision: &str) -> Resu
         // The user explicitly chose this version. Keep atomic writes and final hash checks.
         let mut chosen = c.clone();
         chosen.before = now;
-        apply_checked(ws.root(), d, &chosen, false)?;
+        apply_checked(ws.root(), d, &chosen, None)?;
     }
     Ok(json!({"backup":backup}))
 }

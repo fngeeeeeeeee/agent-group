@@ -150,6 +150,7 @@ export type ParallelTask = {
     git: boolean;
     changes: { path: string; before: string | null; after: string | null }[];
     applied: string[];
+    backup_dir?: string;
     conflicts: string[];
     reviewed: boolean;
   } | null;

@@ -296,15 +296,25 @@ async fn collect_deliveries(
     let group = ws.group_dir();
     let items: Vec<_> = work
         .iter()
-        .filter_map(|item| Some((item.task.id.clone(), item.task.delivery.clone()?)))
+        .filter_map(|item| {
+            Some((
+                item.task.id.clone(),
+                item.task.member.clone(),
+                item.task.delivery.clone()?,
+            ))
+        })
         .collect();
     let merged = tokio::task::spawn_blocking(move || {
-        for (id, d) in &items {
+        for (id, _, d) in &items {
             if !d.reviewed {
                 management::cache_originals(&root, &group, id, d);
             }
         }
-        delivery::merge(&root, items.into_iter().map(|(_, d)| d).collect())
+        delivery::merge_named(
+            &root,
+            &group,
+            items.into_iter().map(|(_, name, d)| (name, d)).collect(),
+        )
     })
     .await;
     let mut results = match merged {
