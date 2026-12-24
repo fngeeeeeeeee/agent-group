@@ -15,6 +15,8 @@ if ((Test-Path $root) -or (Test-Path $data) -or (Get-Process agent-group -ErrorA
 New-Item -ItemType Directory -Path $tools | Out-Null
 $env:PATH = "$tools;$env:PATH"
 $env:AG_TEST_DIR = $root
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--force-renderer-accessibility'
+Set-Content "$root/state.txt" 'AG_DSH_STATUS=credential-stored' -Encoding ascii
 @'
 @echo off
 if "%~1"=="--version" (echo codex-cli 1.0.0& exit /b 0)
@@ -26,7 +28,7 @@ exit /b 1
 @echo off
 if "%~1"=="--version" (echo dsh 0.3.0& echo check>"%AG_TEST_DIR%\version.ok"& exit /b 0)
 if "%~1 %~2 %~3"=="--profile headless --patch" if exist "%~4" (
-  echo AG_DSH_STATUS=credential-stored
+  type "%AG_TEST_DIR%\state.txt"
   echo check>"%AG_TEST_DIR%\status.ok"
   exit /b 0
 )
@@ -57,6 +59,11 @@ function Install-Build([string]$File, [string]$Digest, [string]$Version, [bool]$
             Start-Sleep 1
         }
         if ($missing.Count) { throw "Startup missing: $missing" }
+        if ($Fix) {
+            # Windows PowerShell provides the desktop UIAutomationClient assemblies.
+            powershell.exe -NoProfile -NonInteractive -File "$PSScriptRoot/check-login-ui.ps1" -AppId $app.Id
+            if ($LASTEXITCODE) { throw 'DeepSeek login UI checks failed' }
+        }
         if (Test-Path "$root/unexpected") { throw 'Unexpected CLI invocation' }
         Write-Host "Startup and mock CLI probes passed for $Version (login fix: $Fix)"
         Set-Content $marker 'preserve'
