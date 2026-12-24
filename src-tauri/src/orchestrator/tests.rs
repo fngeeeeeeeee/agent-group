@@ -903,3 +903,24 @@ async fn pause_then_cancel_stops_without_calling_any_agent() {
         GroupEvent::Message { text, .. } if text.contains("会话已终止")
     )));
 }
+
+#[test]
+fn restored_batch_only_queues_the_selected_worker() {
+    let job = job(vec![
+        spec("Lead", AgentKind::Codex, true),
+        spec("A", AgentKind::Dsh, false),
+        spec("B", AgentKind::Dsh, false),
+    ]);
+    let plan = r#"@并行
+[{"member":"A","task":"left"},{"member":"B","task":"right"}]"#;
+    let mut tasks: Vec<_> = parallel::parse_plan(plan, &job, 1, 1).unwrap()
+        .into_iter().map(|w| w.task).collect();
+    for task in &mut tasks {
+        task.state = ParallelState::Unconfirmed;
+    }
+    let id = tasks[1].id.clone();
+    let work = parallel::restore(&job, tasks, &id).unwrap();
+    assert_eq!(work[0].task.state, ParallelState::Unconfirmed);
+    assert_eq!(work[1].task.state, ParallelState::Queued);
+    assert_eq!(work[1].task.task, "right");
+}
