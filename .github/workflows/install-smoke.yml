@@ -1,0 +1,37 @@
+name: Windows installer smoke
+on:
+  push:
+    branches: [test/windows-install-smoke]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  installer:
+    runs-on: windows-2025
+    timeout-minutes: 9
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [clean, upgrade]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Fetch pinned test build and release installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SCENARIO: ${{ matrix.scenario }}
+        run: |
+          gh run download 51338520333 -n agent-group-windows-x64-070404f8394bf14dd0d75263e76e1729bd97eb0a -D "$env:RUNNER_TEMP/fix"
+          if ($LASTEXITCODE) { throw 'Test artifact download failed' }
+          if ($env:SCENARIO -eq 'upgrade') {
+            foreach ($version in '0.1.1','0.1.2','0.1.3') {
+              gh release download "v$version" -p "agent-group_${version}_x64-setup.exe" -D "$env:RUNNER_TEMP/releases"
+              if ($LASTEXITCODE) { throw 'Release download failed' }
+            }
+          }
+      - name: Check installation, startup, local probes and removal
+        run: ./scripts/windows-install-smoke.ps1 -Scenario ${{ matrix.scenario }}
