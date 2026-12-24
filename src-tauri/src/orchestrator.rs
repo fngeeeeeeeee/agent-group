@@ -15,7 +15,6 @@ use crate::config::{AgentKind, Limits};
 use crate::history::{Recorder, SessionState};
 use crate::mention::{self, RouteReason};
 use crate::native;
-use crate::process;
 use crate::prompt;
 use crate::workspace::Workspace;
 
@@ -89,7 +88,7 @@ mod session;
 
 pub use events::GroupEvent;
 use events::{Sink, emit, emit_board, say, set_state};
-use executor::{read_headless_reply, run};
+use executor::run;
 use retry::set_retryable_failure;
 pub use retry::{recover_native, resume_batch, retry};
 use router::{resolve_name, route_reply};

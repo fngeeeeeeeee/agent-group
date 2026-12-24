@@ -366,7 +366,7 @@ count against the quota already consumed.
 agent-group/
 ├── src/                       Frontend (React 19 + TypeScript)
 │   ├── App.tsx                Three-column layout, context menu, dialog mounting
-│   ├── useGroups.ts           Multi-group state machine (core)
+│   ├── useGroups.ts / hooks/  Group state, messages, members, detection, persistence and task controls
 │   ├── api.ts                 Tauri command wrapper; IS_TAURI picks backend or demo mode
 │   ├── demo.ts / mock.ts      Browser demo engine and fixtures
 │   ├── types.ts               Group / Config / ChatMessage / Limits types
@@ -377,14 +377,17 @@ agent-group/
 ├── docs/screenshots/          README screenshots
 │
 └── src-tauri/src/             Backend (Rust)
-    ├── orchestrator.rs        Main loop: scheduling, routing, limits, events
+    ├── orchestrator.rs        Chat entry points, requests and validation
     ├── orchestrator/
-    │   ├── parallel.rs        Parallel batches and per-item retry
+    │   ├── executor.rs        Serial scheduling, budgets and checkpoints
+    │   ├── router.rs / session.rs / retry.rs / events.rs
+    │   ├── parallel.rs / parallel/  Plans, workers, individual retry and summaries
     │   └── delivery.rs        Worktree / folder isolation, conflict checks, auto-merge
     ├── agent/                 Four adapters plus discovery and login state: claude / codex / agy / dsh
-    │   └── discovery.rs / readiness.rs
+    │   ├── connection.rs      Path and login checks, manual verification
+    │   └── runtime.rs         Shared CLI and native dispatch for serial and parallel calls
     ├── native/                Native client takeover (codex / claude / agy / dsh / bridge)
-    ├── process.rs             Child processes: Job Object, timeout, tree kill, log files
+    ├── process.rs / process/  Commands, terminals, process trees, timeout and probes
     ├── mention.rs             @target parsing and routing decisions
     ├── prompt.rs              Group system prompt and per-turn prompts
     ├── workspace.rs           .group layout, chat.md, task board template, run logs
@@ -415,7 +418,7 @@ cargo check
 cargo test                                     # Rust tests
 ```
 
-The frontend build, 140 Rust tests and 31 Node tests passed locally on 2026-12-24.
+The frontend build, 143 Rust tests and 31 Node tests passed locally on 2026-12-24.
 Three environment-dependent Rust tests are skipped by default. Live accounts and desktop takeover require separate verification.
 
 ### Windows builds

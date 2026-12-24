@@ -343,7 +343,7 @@ SQLite 随应用提供。升级后旧 JSON 留在原处，后续改动写入数�
 agent-group/
 ├── src/                       前端（React 19 + TypeScript）
 │   ├── App.tsx                三栏布局、右键菜单、弹窗挂载
-│   ├── useGroups.ts           多群状态机（核心）
+│   ├── useGroups.ts / hooks/  群状态、消息、成员、检测、持久化与任务控制
 │   ├── api.ts                 Tauri 命令封装；IS_TAURI 决定真实后端或演示模式
 │   ├── demo.ts / mock.ts      浏览器演示引擎与模拟数据
 │   ├── types.ts               Group / Config / ChatMessage / Limits 等类型
@@ -354,14 +354,17 @@ agent-group/
 ├── docs/screenshots/          README 截图
 │
 └── src-tauri/src/             后端（Rust）
-    ├── orchestrator.rs        群聊主循环：调度、路由、限额、事件推送
+    ├── orchestrator.rs        群聊入口、请求类型、配置校验
     ├── orchestrator/
-    │   ├── parallel.rs        并行批次与单项重试
+    │   ├── executor.rs        串行调度、调用限额与恢复点
+    │   ├── router.rs / session.rs / retry.rs / events.rs
+    │   ├── parallel.rs / parallel/  并行计划、成员执行、单项重试与汇总
     │   └── delivery.rs        工作树 / 目录隔离、冲突检查与自动合入
     ├── agent/                 四个适配器 + 发现与登录状态：claude / codex / agy / dsh
-    │   └── discovery.rs / readiness.rs
+    │   ├── connection.rs      路径、登录检测与手动验证入口
+    │   └── runtime.rs         串行与并行共用的 CLI 和原生调用
     ├── native/                原生客户端接管（codex / claude / agy / dsh / bridge）
-    ├── process.rs             子进程：Job Object、超时、整树终止、日志落盘
+    ├── process.rs / process/  命令、终端、进程树、超时与环境检测
     ├── mention.rs             @目标解析与路由决策
     ├── prompt.rs              群规系统提示与每轮 prompt
     ├── workspace.rs           .group 目录、chat.md、任务板模板、runs 日志
@@ -392,7 +395,7 @@ cargo check
 cargo test                                     # Rust 测试
 ```
 
-2026-12-24 本地通过前端构建、140 项 Rust 测试和 31 项 Node 测试。另有 3 项依赖本机环境的 Rust 测试默认跳过。真实账号和桌面接管仍需单独验收。
+2026-12-24 本地通过前端构建、143 项 Rust 测试和 31 项 Node 测试。另有 3 项依赖本机环境的 Rust 测试默认跳过。真实账号和桌面接管仍需单独验收。
 
 ### Windows 自动构建
 

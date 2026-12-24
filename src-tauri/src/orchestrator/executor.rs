@@ -264,9 +264,7 @@ pub(super) async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Optio
                 .members
                 .iter()
                 .filter(|m| {
-                    !m.is_leader
-                        && (!job.native_clients
-                            || matches!(m.cli, AgentKind::Codex | AgentKind::Dsh))
+                    !m.is_leader && (!job.native_clients || agent::supports_native_parallel(m.cli))
                 })
                 .count();
             if available >= 2
@@ -330,57 +328,11 @@ pub(super) async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Optio
         };
         let result = if let Some(reply) = recovered_reply.take() {
             Ok((reply, "原生客户端 · 重启后交还".into()))
-        } else if native_call && kind == AgentKind::Dsh {
-            if let Err(e) = std::fs::create_dir_all(ws.runs_dir()) {
-                fail(format!("无法创建运行日志目录：{e}"), calls, false);
-                return;
-            }
-            emit(
-                &sink,
-                GroupEvent::Agent {
-                    group_id: gid.clone(),
-                    agent: kind,
-                    state: "running",
-                },
-            );
-            let started = Instant::now();
-            let result = native::dsh::run(
-                &req,
-                &log,
-                &handle.cancel,
-                &mut submitted,
-                &handle.native,
-                call_number,
-                announce,
-            )
-            .await;
-            handle.native.clear();
-            sink.emit(GroupEvent::Native {
-                group_id: gid.clone(),
-                session: None,
-                continuation: None,
-            });
-            result.map(|text| {
-                (
-                    text,
-                    format!(
-                        "{:.1}s · DeepSeek Harness 桌面端",
-                        started.elapsed().as_secs_f64()
-                    ),
-                )
-            })
         } else {
-            let adapter = match agent::resolve_adapter(kind, spec.cli_path.as_deref()) {
-                Ok(a) => a,
+            let prepared = match agent::PreparedCall::prepare(spec, &req, native_call) {
+                Ok(prepared) => prepared,
                 Err(e) => {
-                    fail(format!("{current} 不可用：{e}"), calls, false);
-                    return;
-                }
-            };
-            let cmd = match adapter.build(&req) {
-                Ok(c) => c,
-                Err(e) => {
-                    fail(format!("{current} 的命令拼装失败：{e}"), calls, false);
+                    fail(e.to_string(), calls, false);
                     return;
                 }
             };
@@ -396,88 +348,30 @@ pub(super) async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Optio
                     state: "running",
                 },
             );
+            let invocation = agent::Invocation {
+                request: &req,
+                log: &log,
+                cancel: &handle.cancel,
+                control: &handle.native,
+                number: call_number,
+            };
+            let result = prepared
+                .run(
+                    invocation,
+                    recovered_claude.take(),
+                    announce,
+                    &mut submitted,
+                )
+                .await;
             if native_call {
-                let result = if let Some(source) = recovered_claude.take() {
-                    native::claude::resume(
-                        &cmd.program,
-                        source,
-                        &req,
-                        &log,
-                        &handle.native,
-                        call_number,
-                        &handle.cancel,
-                        announce,
-                    )
-                    .await
-                } else {
-                    match kind {
-                        AgentKind::Codex => {
-                            native::codex::run(
-                                &cmd.program,
-                                &req,
-                                &log,
-                                &handle.native,
-                                calls + 1,
-                                &handle.cancel,
-                                announce,
-                                &mut submitted,
-                            )
-                            .await
-                        }
-                        AgentKind::Claude => {
-                            native::claude::run(
-                                &cmd.program,
-                                &req,
-                                &log,
-                                &handle.native,
-                                calls + 1,
-                                &handle.cancel,
-                                announce,
-                                &mut submitted,
-                            )
-                            .await
-                        }
-                        AgentKind::Agy => {
-                            native::agy::run(
-                                &cmd.program,
-                                &req,
-                                &log,
-                                &handle.native,
-                                calls + 1,
-                                &handle.cancel,
-                                announce,
-                                &mut submitted,
-                            )
-                            .await
-                        }
-                        AgentKind::Dsh => {
-                            unreachable!("desktop dispatch does not use a CLI adapter")
-                        }
-                    }
-                };
                 handle.native.clear();
                 sink.emit(GroupEvent::Native {
                     group_id: gid.clone(),
                     session: None,
                     continuation: None,
                 });
-                result.map(|reply| {
-                    (
-                        reply.text,
-                        format!("{:.1}s · 原生客户端", reply.duration.as_secs_f64()),
-                    )
-                })
-            } else {
-                match process::run_with_cancel(&cmd, req.timeout, &log, Some(handle.cancel.clone()))
-                    .await
-                {
-                    Ok(out) => {
-                        submitted = true;
-                        read_headless_reply(&*adapter, &out, &req)
-                    }
-                    Err(error) => Err(error),
-                }
             }
+            result
         };
         emit(
             &sink,
@@ -630,35 +524,4 @@ pub(super) async fn run(sink: Sink, job: ChatStart, handle: Handle, retry: Optio
         message = answer;
         current = target;
     }
-}
-
-pub(super) fn read_headless_reply(
-    adapter: &dyn agent::AgentAdapter,
-    out: &process::RunOutput,
-    req: &AgentRequest,
-) -> anyhow::Result<(String, String)> {
-    if out.timed_out {
-        anyhow::bail!(
-            "已用完本次可用时间（{:.1} 秒），已终止进程树。",
-            req.timeout.as_secs_f64()
-        );
-    }
-    let extracted = adapter.extract_final(out);
-    if (out.exit != Some(0) || extracted.is_err())
-        && let Some(hint) = extracted
-            .as_ref()
-            .err()
-            .and_then(|e| agent::diagnosis::hint(&e.to_string()))
-            .or_else(|| agent::diagnosis::hint(&out.stderr))
-    {
-        anyhow::bail!("【诊断】{hint}");
-    }
-    let answer = extracted?;
-    if out.exit != Some(0) {
-        anyhow::bail!("退出码 {:?}", out.exit);
-    }
-    Ok((
-        answer,
-        format!("{:.1}s · 退出码 0", out.duration.as_secs_f64()),
-    ))
 }

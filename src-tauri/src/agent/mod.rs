@@ -1,5 +1,9 @@
 //! 四个 CLI 的适配层。差异只在本目录内，上层只认 `AgentAdapter`。
 
+pub(crate) mod connection;
+mod runtime;
+pub(crate) use runtime::{Invocation, PreparedCall, supports_native_parallel};
+
 pub mod agy;
 pub mod claude;
 pub mod codex;

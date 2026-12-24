@@ -37,7 +37,7 @@ pub(in crate::orchestrator) fn parse_plan<'a>(
         if item.task.trim().is_empty() || work.iter().any(|item| item.member.name == member.name) {
             return Err("每位成员须有一项独立且非空的任务".into());
         }
-        if job.native_clients && !matches!(member.cli, AgentKind::Codex | AgentKind::Dsh) {
+        if job.native_clients && !agent::supports_native_parallel(member.cli) {
             return Err("原生并行仅支持 Codex 和 DeepSeek 成员".into());
         }
         work.push(Work {

@@ -21,37 +21,31 @@ pub(super) async fn run_member(
         timeout,
         bypass: false,
     };
-    if job.native_clients {
-        let started = Instant::now();
-        let answer = match member.cli {
-            AgentKind::Dsh => {
-                native::dsh::run(&req, log, &cancel, submitted, control, call, announce).await?
-            }
-            AgentKind::Codex => {
-                let adapter = agent::resolve_adapter(member.cli, member.cli_path.as_deref())?;
-                let cmd = adapter.build(&req)?;
-                native::codex::run(
-                    &cmd.program,
-                    &req,
-                    log,
-                    control,
-                    call,
-                    &cancel,
-                    announce,
-                    submitted,
-                )
-                .await?
-                .text
-            }
-            _ => anyhow::bail!("该成员不支持原生并行"),
-        };
-        return Ok((
-            answer,
-            format!("{:.1}s · 原生客户端", started.elapsed().as_secs_f64()),
-        ));
+    if job.native_clients && !agent::supports_native_parallel(member.cli) {
+        anyhow::bail!("该成员不支持原生并行");
     }
-    let adapter = agent::resolve_adapter(member.cli, member.cli_path.as_deref())?;
-    let cmd = adapter.build(&req)?;
-    let out = process::run_with_cancel(&cmd, timeout, log, Some(cancel)).await?;
-    read_headless_reply(&*adapter, &out, &req)
+    let started = Instant::now();
+    let prepared = agent::PreparedCall::prepare(member, &req, job.native_clients)?;
+    let invocation = agent::Invocation {
+        request: &req,
+        log,
+        cancel: &cancel,
+        control,
+        number: call,
+    };
+    // The scheduler uses submitted for native uncertainty only. A failed CLI stays retryable.
+    let mut dispatched = false;
+    let result = prepared
+        .run(invocation, None, announce, &mut dispatched)
+        .await;
+    if job.native_clients {
+        *submitted = dispatched;
+        return result.map(|(answer, _)| {
+            (
+                answer,
+                format!("{:.1}s · 原生客户端", started.elapsed().as_secs_f64()),
+            )
+        });
+    }
+    result
 }
