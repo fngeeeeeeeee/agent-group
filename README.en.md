@@ -172,6 +172,8 @@ Before automatically replacing an existing file in a non-Git folder, the app pre
 
 ## Download and install
 
+**Source preview**　[Unreleased v0.1.4 changes (Chinese)](./docs/v0.1.4.md) cover local DeepSeek sign-in detection, manual recovery after interruptions, parallel file conflicts and log management. The installer below still contains v0.1.3.
+
 Version 0.1.3 adds member roles, reusable teams, chat search, local context excerpts and task diagnostics with redacted exports.
 
 **[⬇ Download the Windows x64 installer (v0.1.3 preview, ~3.5 MB)](https://github.com/fngeeeeeeeee/agent-group/releases/download/v0.1.3/agent-group_0.1.3_x64-setup.exe)**
@@ -293,7 +295,7 @@ npm install
 
 # NSIS installer (downloads the NSIS toolchain on first run)
 .\scripts\tauri.cmd build -- --bundles nsis
-# Output: src-tauri\target\release\bundle\nsis\agent-group_0.1.3_x64-setup.exe
+# Output: src-tauri\target\release\bundle\nsis\agent-group_0.1.4_x64-setup.exe
 ```
 
 `scripts\tauri.cmd` uses the current user's Rust environment (`CARGO_HOME` or

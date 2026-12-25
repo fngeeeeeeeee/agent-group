@@ -1,7 +1,7 @@
 {
   "name": "agent-group",
   "private": true,
-  "version": "0.1.3",
+  "version": "0.1.4",
   "type": "module",
   "description": "Orchestrate local AI CLIs into a collaborative group chat",
   "license": "AGPL-3.0-only",

@@ -161,6 +161,8 @@ flowchart LR
 
 ## 下载与安装
 
+**源码预览**　[v0.1.4 待发布变更](./docs/v0.1.4.md) 包括 DeepSeek 登录识别、异常退出后的手动恢复、并行冲突处理和日志管理。下方安装包仍为 v0.1.3。
+
 [v0.1.3 更新说明](./docs/v0.1.3.md) · 新增成员角色、群聊模板、聊天搜索、任务上下文摘录和脱敏诊断报告。
 
 **[⬇ 下载 Windows x64 安装包（v0.1.3 预发布版，约 3.5 MB）](https://github.com/fngeeeeeeeee/agent-group/releases/download/v0.1.3/agent-group_0.1.3_x64-setup.exe)**
@@ -275,7 +277,7 @@ npm install
 
 # 生成 NSIS 安装包（首次会联网下载 NSIS 工具链）
 .\scripts\tauri.cmd build -- --bundles nsis
-# 产物：src-tauri\target\release\bundle\nsis\agent-group_0.1.3_x64-setup.exe
+# 产物：src-tauri\target\release\bundle\nsis\agent-group_0.1.4_x64-setup.exe
 ```
 
 `scripts\tauri.cmd` 会沿用当前用户的 Rust 环境（`CARGO_HOME` 或 `%USERPROFILE%\.cargo\bin`），
