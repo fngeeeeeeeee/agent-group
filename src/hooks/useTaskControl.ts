@@ -4,7 +4,7 @@ import * as api from "../api";
 import { EMPTY_USAGE } from "../types";
 import { runDemo } from "../demo";
 import type { DemoCtl } from "../demo";
-import { reviewPrompt } from "../review";
+import { recoverParallel } from "../parallelRecovery";
 import { idleRuntime, chatOptions } from "./groupModel";
 import type { GroupState } from "./useGroupState";
 import type { Messages } from "./useMessages";
@@ -172,30 +172,21 @@ export function useTaskControl(
     [patch, say],
   );
 
+  const pendingParallel = useRef(new Set<string>());
   const retryParallel = useCallback(async (gid: string, taskId: string) => {
-    const group = groupsRef.current.find((g) => g.id === gid);
-    if (!group || group.session !== "waiting_decision") return;
-    if (taskId.startsWith("review:")) {
-      const message = reviewPrompt(group.parallelTasks ?? [], taskId);
-      if (!message) return;
-      try {
-        const accepted = api.IS_TAURI
-          ? await confirm(message, { title: "确认结束冲突处理", kind: "warning",
-              okLabel: "按现状汇总", cancelLabel: "返回核对" })
-          : window.confirm(message);
-        const latest = groupsRef.current.find(g => g.id === gid);
-        if (!accepted || latest?.session !== "waiting_decision" ||
-            reviewPrompt(latest.parallelTasks ?? [], taskId) !== message) return;
-      } catch (error) {
-        say(gid, String(error), true);
-        return;
-      }
-    }
-    const request = group.archivedBatch
-      ? api.resumeBatch(chatOptions(group, limits, bypass, nativeClients), taskId)
-      : api.retryParallelTask(gid, taskId);
-    void request.catch((error) => say(gid, String(error), true));
-  }, [say, limits, bypass, nativeClients]);
+    await recoverParallel(pendingParallel.current, gid, taskId, {
+      read: () => groupsRef.current.find(g => g.id === gid),
+      setSession: session => patch(gid, () => ({ session })),
+      confirm: message => api.IS_TAURI
+        ? confirm(message, { title: "确认结束冲突处理", kind: "warning",
+            okLabel: "按现状汇总", cancelLabel: "返回核对" })
+        : Promise.resolve(window.confirm(message)),
+      dispatch: (group, key) => group.archivedBatch
+        ? api.resumeBatch(chatOptions(group, limits, bypass, nativeClients), key)
+        : api.retryParallelTask(gid, key),
+      onError: error => say(gid, String(error), true),
+    });
+  }, [groupsRef, patch, say, limits, bypass, nativeClients]);
 
   return { send, retry, retryParallel, pause, resume, stop, ctlRefs };
 }

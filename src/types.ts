@@ -169,6 +169,8 @@ export type Group = {
   draft: string;
   messages: ChatMessage[];
   session: SessionState;
+  // UI-only counter. Even a repeated backend state supersedes an optimistic update.
+  stateRevision?: number;
   canRetry: boolean;
   pendingDispatch?: boolean;
   parallelTasks?: ParallelTask[];

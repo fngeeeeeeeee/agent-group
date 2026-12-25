@@ -48,7 +48,10 @@ export function useMessages({patch}: GroupState) {
         const em = emitFor(e.group_id);
         switch (e.kind) {
           case "state":
-            patch(e.group_id, () => ({ session: e.state, canRetry: e.can_retry, pendingDispatch: false }));
+            patch(e.group_id, g => ({
+              session: e.state, canRetry: e.can_retry, pendingDispatch: false,
+              stateRevision: (g.stateRevision ?? 0) + 1,
+            }));
             break;
           case "parallel":
             patch(e.group_id, () => ({ parallelTasks: e.tasks, archivedBatch: false }));
