@@ -202,3 +202,141 @@ echo."#,
         assert!(!work.join(format!("partial-{i}.txt")).exists());
     }
 }
+
+#[tokio::test]
+async fn mixed_serial_restart_after_persisted_reply_dispatches_only_on_command() {
+    const STAGE: &str = "AG_TEST_MIXED_RECOVERY_STAGE";
+    let Ok(stage) = std::env::var(STAGE) else {
+        let dir = tempfile::tempdir().unwrap();
+        for (stage, expected) in [("before", 42), ("after", 0)] {
+            let result = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "orchestrator::tests::integration::mixed_serial_restart_after_persisted_reply_dispatches_only_on_command", "--nocapture"])
+                .env(STAGE, stage)
+                .env("APPDATA", dir.path())
+                .env("LOCALAPPDATA", dir.path())
+                .output().unwrap();
+            assert_eq!(
+                result.status.code(),
+                Some(expected),
+                "stage={stage}\n{}\n{}",
+                String::from_utf8_lossy(&result.stdout),
+                String::from_utf8_lossy(&result.stderr)
+            );
+        }
+        for (name, count) in [("leader-count", 2), ("worker-count", 1)] {
+            assert_eq!(
+                fs::read_to_string(dir.path().join(name))
+                    .unwrap()
+                    .lines()
+                    .count(),
+                count
+            );
+        }
+        return;
+    };
+    let profile = PathBuf::from(std::env::var_os("APPDATA").unwrap());
+    let work = profile.join("work");
+    let ws = Workspace::for_group(&work, "g1").unwrap();
+    if stage == "before" {
+        fs::create_dir(&work).unwrap();
+        let mut lead = spec("Leader", AgentKind::Codex, true);
+        lead.cli_path = Some(script(
+            &profile,
+            "restart-leader.cmd",
+            r#"echo run>>"%~dp0leader-count"
+if exist "%~dp0leader-started" goto finish
+type nul >"%~dp0leader-started"
+echo {"type":"item.completed","item":{"type":"agent_message","text":"@Worker continue after restart"}}
+exit /b 0
+:finish
+echo {"type":"item.completed","item":{"type":"agent_message","text":"@done recovered from archive"}}"#,
+        ));
+        let mut worker = spec("Worker", AgentKind::Dsh, false);
+        worker.cli_path = Some(script(
+            &profile,
+            "restart-worker.cmd",
+            r#"echo run>>"%~dp0worker-count"
+echo {"type":"final","text":"@Leader worker finished","reason":{"kind":"completed"}}"#,
+        ));
+        let mut j = job(vec![lead, worker]);
+        j.workspace = work.display().to_string();
+        ws.ensure_layout(&j.task).unwrap();
+        let recorder = Recorder::start("g1", &ws, &j).unwrap();
+        let sink = Sink::RecordedTest {
+            recorder: Arc::new(Mutex::new(recorder)),
+            items: Arc::new(Mutex::new(Vec::new())),
+            exit_after_reply: Some("@Worker continue after restart".into()),
+        };
+        run(sink, j, handle(false, false), None).await;
+        panic!("fixture must simulate abrupt exit immediately after the reply commit");
+    }
+    assert_eq!(stage, "after");
+    let history = || {
+        serde_json::to_value(crate::history::load("g1", &work.display().to_string()).unwrap())
+            .unwrap()
+    };
+    for _ in 0..2 {
+        let view = history();
+        assert_eq!(view["state"], "waiting_decision");
+        assert_eq!(view["pending_dispatch"], true);
+        assert_eq!(view["can_retry"], true);
+        assert_eq!(view["usage"]["calls"], 1);
+        assert_eq!(
+            view["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|m| m["text"] == "@Worker continue after restart")
+                .count(),
+            1
+        );
+        assert!(
+            !profile.join("worker-count").exists(),
+            "loading an archive must not invoke a CLI"
+        );
+    }
+    let (mut recorder, checkpoint) = Recorder::open_retry("g1").unwrap();
+    assert!(checkpoint.call.pending_dispatch);
+    assert_eq!(checkpoint.call.instance_id, "Worker");
+    assert_eq!(checkpoint.call.calls, 1);
+    assert!(
+        Recorder::open_retry("g1").is_err(),
+        "a second writer cannot claim the recovery"
+    );
+    recorder.begin_retry().unwrap();
+    let sink = Sink::RecordedTest {
+        recorder: Arc::new(Mutex::new(recorder)),
+        items: Arc::new(Mutex::new(Vec::new())),
+        exit_after_reply: None,
+    };
+    run(
+        sink,
+        checkpoint.job,
+        handle(false, false),
+        Some(checkpoint.call),
+    )
+    .await;
+    for _ in 0..2 {
+        let view = history();
+        assert_eq!(view["state"], "done");
+        assert_eq!(view["can_retry"], false);
+        assert_eq!(view["pending_dispatch"], false);
+        assert_eq!(view["usage"]["calls"], 3);
+        for reply in [
+            "@Worker continue after restart",
+            "@Leader worker finished",
+            "@done recovered from archive",
+        ] {
+            assert_eq!(
+                view["messages"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|m| m["text"] == reply)
+                    .count(),
+                1
+            );
+        }
+        assert!(Recorder::open_retry("g1").is_err());
+    }
+}

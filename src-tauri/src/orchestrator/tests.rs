@@ -102,6 +102,7 @@ fn events_of(sink: &Sink) -> Vec<GroupEvent> {
     match sink {
         Sink::Test(items) => items.lock().unwrap().clone(),
         Sink::App { .. } => Vec::new(),
+        Sink::RecordedTest { items, .. } => items.lock().unwrap().clone(),
     }
 }
 

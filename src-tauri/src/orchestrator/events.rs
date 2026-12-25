@@ -70,6 +70,12 @@ pub(super) enum Sink {
     /// 测试里把事件收进内存，不构造 AppHandle
     #[cfg_attr(not(test), allow(dead_code))]
     Test(Arc<Mutex<Vec<GroupEvent>>>),
+    #[cfg(test)]
+    RecordedTest {
+        recorder: Arc<Mutex<Recorder>>,
+        items: Arc<Mutex<Vec<GroupEvent>>>,
+        exit_after_reply: Option<String>,
+    },
 }
 
 impl Sink {
@@ -79,7 +85,13 @@ impl Sink {
         task: &str,
         incoming: &prompt::Incoming<'_>,
     ) -> String {
-        if let Self::App { recorder, .. } = self {
+        let recorder = match self {
+            Self::App { recorder, .. } => Some(recorder),
+            #[cfg(test)]
+            Self::RecordedTest { recorder, .. } => Some(recorder),
+            Self::Test(_) => None,
+        };
+        if let Some(recorder) = recorder {
             if let Ok(r) = recorder.lock() {
                 return prompt::context(r.recent_replies(), board, task, incoming);
             }
@@ -91,6 +103,8 @@ impl Sink {
         match self {
             Self::App { recorder, .. } => recorder.lock().is_ok_and(|r| r.saved_latest()),
             Self::Test(_) => true,
+            #[cfg(test)]
+            Self::RecordedTest { recorder, .. } => recorder.lock().is_ok_and(|r| r.saved_latest()),
         }
     }
 
@@ -104,6 +118,21 @@ impl Sink {
                     }
                 }
                 let _ = app.emit(EVENT_NAME, ev);
+            }
+            #[cfg(test)]
+            Sink::RecordedTest {
+                recorder,
+                items,
+                exit_after_reply,
+            } => {
+                let mut recorder = recorder.lock().unwrap();
+                assert!(recorder.record(&ev).is_none() && recorder.saved_latest());
+                if matches!(&ev, GroupEvent::Message { agent: Some(_), text, error: false, .. } if exit_after_reply.as_ref() == Some(text))
+                {
+                    // Only configured by the dedicated subprocess fixture.
+                    std::process::exit(42);
+                }
+                items.lock().unwrap().push(ev);
             }
             Sink::Test(items) => {
                 if let Ok(mut v) = items.lock() {
