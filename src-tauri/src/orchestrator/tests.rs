@@ -924,3 +924,6 @@ fn restored_batch_only_queues_the_selected_worker() {
     assert_eq!(work[1].task.state, ParallelState::Queued);
     assert_eq!(work[1].task.task, "right");
 }
+
+#[cfg(windows)]
+mod integration;
