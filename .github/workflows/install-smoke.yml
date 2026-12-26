@@ -1,0 +1,53 @@
+name: Windows installer smoke
+on:
+  push:
+    branches: [test/v014-acceptance]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Successful main Windows CI run for the v0.1.4 candidate
+        required: true
+        default: '51802469300'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  installer:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [clean, serial, parallel]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Verify candidate provenance and fetch installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id || '51802469300' }}
+          SCENARIO: ${{ matrix.scenario }}
+        run: |
+          if ($env:RUN_ID -notmatch '^[0-9]+$') { throw 'Invalid run ID' }
+          $repo = $env:GITHUB_REPOSITORY
+          $api = "repos/$repo/actions/runs/$env:RUN_ID"
+          $run = gh api $api | ConvertFrom-Json
+          if ($run.conclusion -ne 'success' -or $run.head_branch -ne 'main' -or
+              $run.path -ne '.github/workflows/windows.yml' -or $run.head_repository.full_name -ne $repo -or
+              $run.event -notin 'push','workflow_dispatch') { throw 'Expected trusted main Windows CI build' }
+          $sha = $run.head_sha
+          $art = (gh api "$api/artifacts" | ConvertFrom-Json).artifacts | Where-Object name -eq "agent-group-windows-x64-$sha"
+          if (@($art).Count -ne 1 -or $art.expired) { throw 'Missing/expired artifact. Rebuild main and supply the new run ID.' }
+          gh api "repos/$repo/actions/artifacts/$($art.id)/zip" > "$env:RUNNER_TEMP/build.zip"
+          if ($LASTEXITCODE -or "sha256:$((Get-FileHash "$env:RUNNER_TEMP/build.zip").Hash)" -ne $art.digest) { throw 'Digest mismatch' }
+          Write-Host "Testing Windows CI run $env:RUN_ID commit $sha"
+          Expand-Archive "$env:RUNNER_TEMP/build.zip" "$env:RUNNER_TEMP/candidate"
+          if ($env:SCENARIO -ne 'clean') {
+            gh release download v0.1.3 -p agent-group_0.1.3_x64-setup.exe -D "$env:RUNNER_TEMP/releases"
+            if ($LASTEXITCODE) { throw 'Release download failed' }
+          }
+      - name: Exercise packaged WebView2 app with offline CLI fixtures
+        run: ./scripts/windows-install-smoke.ps1 -Scenario ${{ matrix.scenario }}
