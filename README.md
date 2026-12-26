@@ -397,7 +397,9 @@ cargo check
 cargo test                                     # Rust 测试
 ```
 
-2026-12-24 本地通过前端构建、143 项 Rust 测试和 31 项 Node 测试。另有 3 项依赖本机环境的 Rust 测试默认跳过。真实账号和桌面接管仍需单独验收。
+v0.1.4 候选版通过 Windows 前端构建、146 项 Rust 测试和 40 项 Node 测试。另有 3 项依赖本机环境的 Rust 测试默认跳过。真实账号和桌面接管仍需单独验收。
+
+可手动运行 [Windows installer smoke](https://github.com/fngeeeeeeeee/agent-group/actions/workflows/install-smoke.yml)，输入成功的 main 分支 Windows CI 运行编号，使用未过期的 v0.1.4 构建产物。测试在临时主机上执行静默安装和卸载，使用模拟 CLI。[验收记录](https://github.com/fngeeeeeeeee/agent-group/actions/runs/51890914975)
 
 ### Windows 自动构建
 
@@ -429,7 +431,7 @@ cargo test                                     # Rust 测试
 | DeepSeek 桌面派发 | Harness 插件提交、审批提示、补充指令、停止、按回合交还 | 后台流程已通过；真实侧栏界面验收待做 |
 | 界面重制 | 深浅主题、玻璃面板、头像、气泡、运行状态动效 | 已完成，随 v0.1.1 发布 |
 | Windows 分发 | CLI 自动发现、账号提示、空群首页引导、NSIS 安装包 | 已完成；v0.1.3 预发布版已发布 |
-| Phase 5 收尾 | 独立机器安装 / 升级 / 卸载验收、代码签名 | 待办 |
+| Phase 5 收尾 | 安装、升级、卸载及代码签名 | 托管机静默安装验收通过，用户机交互验收和签名待办 |
 | 聊天检索 | 按正文和发送者筛选、跳转原文 | v0.1.3 |
 | 任务中心 | 失败诊断、差异预览、日志限长与磁盘清理 | 已实现 |
 
@@ -437,7 +439,7 @@ cargo test                                     # Rust 测试
 
 ## 已知限制
 
-- **安装包未签名**，首次运行会被 SmartScreen 提示；尚未在独立机器上执行安装、升级或卸载。
+- **安装包未签名**，首次运行可能触发 SmartScreen。已在 Windows Server 2025 上验收静默安装、升级和卸载，尚未验收 Windows 10/11 交互安装。
 - 兼容性验证集中在 Windows x64 的 Codex 与 DeepSeek Harness。
 - **暂停只在两次调用之间生效**。正在跑的调用要等它结束，或直接终止。
 - **原生并行仅支持 Codex 和 DeepSeek**。短暂断线时尝试重连原会话。若原服务已退出或回合无法核对，请先检查原任务，再决定是否重试。

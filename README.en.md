@@ -420,8 +420,10 @@ cargo check
 cargo test                                     # Rust tests
 ```
 
-The frontend build, 143 Rust tests and 31 Node tests passed locally on 2026-12-24.
+The v0.1.4 candidate passed the Windows frontend build, 146 Rust tests and 40 Node tests.
 Three environment-dependent Rust tests are skipped by default. Live accounts and desktop takeover require separate verification.
+
+Run [Windows installer smoke](https://github.com/fngeeeeeeeee/agent-group/actions/workflows/install-smoke.yml) manually with a successful main Windows CI run ID and an unexpired v0.1.4 artifact. It uses disposable Windows hosts and simulated CLIs. [Test results](https://github.com/fngeeeeeeeee/agent-group/actions/runs/51890914975)
 
 ### Windows builds
 
@@ -454,7 +456,7 @@ Open the successful run for your commit and download `agent-group-windows-x64-<c
 | DeepSeek desktop dispatch | Harness plugin submit, approval hints, extra instructions, stop, per-turn hand-back | Backend flow passes; real sidebar UI verification pending |
 | Interface redesign | Dark / light themes, glass panels, avatars, bubbles, running-state motion | Done, shipped in v0.1.1 |
 | Windows distribution | CLI discovery, account hints, empty-home onboarding, NSIS installer | Done; v0.1.3 pre-release published |
-| Phase 5 wrap-up | Clean-machine install / upgrade / uninstall verification, code signing | Pending |
+| Phase 5 wrap-up | Installation, upgrade, removal and signing | Hosted silent tests passed. Interactive checks and signing pending |
 | Chat search | Filter by sender or text and jump to the original message | v0.1.3 |
 | Task center | Failure diagnostics, file diffs, bounded logs and disk cleanup | Implemented |
 
@@ -462,8 +464,7 @@ Open the successful run for your commit and download `agent-group-windows-x64-<c
 
 ## Known limitations
 
-- **The installer is unsigned**; SmartScreen warns on first run. Install, upgrade and uninstall
-  have not yet been verified on an independent machine.
+- **The installer is unsigned** and SmartScreen may warn on first run. Silent installation, upgrade and removal passed on Windows Server 2025. Interactive installation on Windows 10/11 remains untested.
 - Compatibility testing is concentrated on Codex and DeepSeek Harness on Windows x64.
 - **Pause only takes effect between calls.** The in-flight call must finish or be terminated.
 - **Parallel native takeover is limited to Codex and DeepSeek.** On a brief disconnect the app attempts to rejoin the original session. Check the original task before manually retrying an uncertain submission.
