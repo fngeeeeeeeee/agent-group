@@ -1,6 +1,7 @@
 ﻿param([Parameter(Mandatory)][int]$AppId, [string]$Stage)
 $ErrorActionPreference = 'Stop'
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Hosted test runner required' }
+trap { Write-Host $_.ScriptStackTrace; break }
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $deadline = (Get-Date).AddSeconds(20)
 do {
@@ -21,8 +22,11 @@ function Wait-Control([string]$Name) {
         try {
             foreach ($element in $window.FindAll($scope, $all)) {
                 $control = $element.Current
-                if ($control.Name.Trim() -eq $Name -and $control.IsEnabled -and
-                    ($control.ControlType -eq $button -or $Name -eq '输入')) { return $element }
+                if (([string]$control.Name).Trim() -eq $Name -and $control.IsEnabled -and
+                    ($control.ControlType -eq $button -or $Name -eq '输入')) {
+                    Write-Host "Located control $Name ($Stage)"
+                    return $element
+                }
             }
         } catch [Windows.Automation.ElementNotAvailableException] {}
         Start-Sleep -Milliseconds 400
@@ -64,7 +68,7 @@ function Assert-LoginView([string]$State, [string]$Label, [string]$Hint, [switch
         Set-Content "$root/state.txt" "AG_DSH_STATUS=$State" -Encoding ascii
         Remove-Item -LiteralPath "$root/status.ok"
         $rescan = $window.FindAll($scope, $all) | Where-Object {
-            $_.Current.ControlType -eq $button -and $_.Current.Name.Trim() -eq '重新检测'
+            $_.Current.ControlType -eq $button -and ([string]$_.Current.Name).Trim() -eq '重新检测'
         } | Select-Object -First 1
         if (!$rescan) { throw 'Rescan button unavailable' }
         $rescan.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
