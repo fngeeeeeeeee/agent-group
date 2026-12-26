@@ -41,9 +41,15 @@ function Press-Button([string]$Name) {
 
 if ($Stage -ne 'clean') {
     $retry = if ($env:AG_TEST_SCENARIO -eq 'serial') { '重试' } else { '重试 Right' }
+    if ($env:AG_TEST_SCENARIO -eq 'crash') { $retry = '已核对，重新执行' }
     if ($Stage -eq 'before') {
         (Wait-Control '输入').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('AG-recovery-014')
         Press-Button '发送'
+        if ($env:AG_TEST_SCENARIO -eq 'crash') {
+            & $env:AG_PYTHON -I $env:AG_FIXTURE wait
+            if ($LASTEXITCODE) { throw 'No recoverable crash point' }
+            return
+        }
         $null = Wait-Control $retry
     } elseif ($Stage -eq 'resume') {
         $null = Wait-Control $retry
